@@ -2,6 +2,7 @@ import { renderShell, openModal, closeModal, confirmModal, promptModal, showToas
 import { setupAdvancedFields, wireNamePreview, folderChildrenMap, orderedFolderPaths } from '/js/takeoffAdvancedFields.js';
 import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from '/js/takeoffFormula.js';
 import { getDefaultTakeoffFolderId, setDefaultTakeoffFolderId } from '/js/takeoffDefaultFolder.js';
+import { createCompareView } from '/js/takeoffCompare.js';
 
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get('projectId');
@@ -26,6 +27,7 @@ let allTemplateFolders = null; // global (not project-scoped), fetched lazily al
 let allAssemblyTemplates = null; // global assembly-template library, fetched lazily on first switch to the Assemblies view
 let allFolders = null; // project-scoped, loaded at init (used by both the By Take-off grouping and the edit modal's folder picker)
 let currentView = 'by-item';
+let compareView = null; // created in setupViewAndSearch
 let searchTerm = '';
 let disciplineFilter = ''; // only meaningful in the By Sheet view - a take-off item has no discipline of its own
 
@@ -810,12 +812,19 @@ async function refreshCurrentView() {
 }
 
 function setupViewAndSearch() {
+  compareView = createCompareView({
+    projectId,
+    matchesSearch,
+    getSearchTerm: () => searchTerm,
+    getFolders: () => allFolders || [],
+  });
   document.querySelectorAll('#takeoff-view-mode button').forEach((btn) => {
     btn.addEventListener('click', async () => {
       currentView = btn.dataset.view;
       document.querySelectorAll('#takeoff-view-mode button').forEach((b) => b.classList.toggle('active', b === btn));
       document.getElementById('takeoff-by-item-view').style.display = currentView === 'by-item' ? '' : 'none';
       document.getElementById('takeoff-by-sheet-view').style.display = currentView === 'by-sheet' ? '' : 'none';
+      document.getElementById('takeoff-compare-view').style.display = currentView === 'compare' ? '' : 'none';
       document.getElementById('takeoff-templates-view').style.display = currentView === 'templates' ? '' : 'none';
       document.getElementById('takeoff-assembly-templates-view').style.display = currentView === 'assemblies' ? '' : 'none';
       // Discipline is a property of sheets, not take-off items, so the
@@ -826,7 +835,9 @@ function setupViewAndSearch() {
       // enough rows to usually need searching).
       const isListView = currentView === 'templates' || currentView === 'assemblies';
       document.getElementById('takeoff-search').style.display = isListView ? 'none' : '';
-      document.getElementById('takeoff-expand-all-btn').style.display = isListView ? 'none' : '';
+      document.getElementById('takeoff-expand-all-btn').style.display = isListView || currentView === 'compare' ? 'none' : '';
+      // CSV export is this project's item list, not the comparison.
+      document.getElementById('takeoff-export-csv-btn').style.display = currentView === 'compare' ? 'none' : '';
       document.getElementById('takeoff-new-template-btn').style.display = currentView === 'templates' ? '' : 'none';
       document.getElementById('takeoff-new-folder-btn').style.display = currentView === 'by-item' ? '' : 'none';
       document.getElementById('takeoff-new-template-folder-btn').style.display = currentView === 'templates' ? '' : 'none';
@@ -834,6 +845,8 @@ function setupViewAndSearch() {
       if (currentView === 'by-sheet') {
         if (!bySheetRows) await loadBySheetRows();
         renderBySheetTable();
+      } else if (currentView === 'compare') {
+        await compareView.open();
       } else if (currentView === 'templates') {
         if (!allTemplates) await loadTemplates();
         if (!allTemplateFolders) await loadTemplateFolders();
@@ -850,6 +863,7 @@ function setupViewAndSearch() {
   document.getElementById('takeoff-search').addEventListener('input', (e) => {
     searchTerm = e.target.value.trim().toLowerCase();
     if (currentView === 'by-item') renderByItemTable();
+    else if (currentView === 'compare') compareView.render();
     else renderBySheetTable();
   });
 

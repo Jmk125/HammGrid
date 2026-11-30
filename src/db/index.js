@@ -385,6 +385,14 @@ addColumnIfMissing('take_off_instances', 'external_hash', 'TEXT');
 addColumnIfMissing('take_off_instances', 'local_hash', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_take_off_instances_external ON take_off_instances(external_id)');
 
+// The item (in another project) this one was borrowed from via "From
+// Existing" - backs the Take-offs page's Compare view. SET NULL means deleting
+// the original, or its whole project, just drops the link. Added down here so
+// it runs after the take_off_items rebuild above, which only copies the
+// columns it knows about.
+addColumnIfMissing('take_off_items', 'source_item_id', 'INTEGER REFERENCES take_off_items(id) ON DELETE SET NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_take_off_items_source ON take_off_items(source_item_id)');
+
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_sheet ON markups(sheet_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_document ON markups(document_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_linked_document ON markups(linked_document_id)');
