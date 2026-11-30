@@ -7490,8 +7490,14 @@ function openTakeoffNamingModal(type, onDone, prefill) {
         formula: formula || null,
         output_label: outputLabel || null,
         folder_id: folderId,
+        source_item_id: (prefill && prefill.sourceItemId) || null,
       });
       setDefaultTakeoffFolderId(projectId, folderId);
+      // Also catches a server still running pre-Compare code, which would
+      // otherwise silently drop the link.
+      if (prefill && prefill.sourceItemId && !item.source_item_id) {
+        showToast("Item created, but it couldn't be linked to the original, so it won't show in Compare.", 'error');
+      }
       if (saveAsTemplate) {
         try {
           await api('POST', '/api/take-off-templates', {
@@ -7664,14 +7670,19 @@ async function openExistingItemPickerModal() {
       activateTakeoffItem(item);
       return;
     }
-    openTakeoffNamingModal(item.type, (created) => armNewlyCreatedTakeoffItem(created, item.type), {
-      name: item.name,
-      color: item.color,
-      shape: item.shape,
-      properties: parseTakeoffProperties(item.properties),
-      formula: item.formula || '',
-      outputLabel: item.output_label || '',
-    });
+    const borrow = () =>
+      openTakeoffNamingModal(item.type, (created) => armNewlyCreatedTakeoffItem(created, item.type), {
+        name: item.name,
+        color: item.color,
+        shape: item.shape,
+        properties: parseTakeoffProperties(item.properties),
+        formula: item.formula || '',
+        outputLabel: item.output_label || '',
+        sourceItemId: item.id,
+      });
+    const alreadyBorrowed = takeoffItems.filter((i) => i.source_item_id === item.id);
+    if (alreadyBorrowed.length) openAlreadyBorrowedModal(item, alreadyBorrowed, borrow);
+    else borrow();
   }
 
   function renderRows(items, { showProject } = {}) {
@@ -7759,6 +7770,42 @@ async function openExistingItemPickerModal() {
   });
   projectSelect.addEventListener('change', renderList);
   renderList();
+}
+
+// Picking an original this project already has a copy of: continue one of
+// those, or deliberately make another (Compare adds them together).
+function openAlreadyBorrowedModal(original, copies, onCreateAnother) {
+  openModal(`
+    <h2>Already in this project</h2>
+    <p>You've already borrowed "${escapeHtml(original.name)}". Continue ${copies.length === 1 ? 'that item' : 'one of those items'}, or create another. Compare adds their quantities together.</p>
+    <div class="takeoff-template-picker-list">
+      ${copies
+        .map(
+          (c) => `
+        <button type="button" class="takeoff-template-picker-row" data-id="${c.id}">
+          <span class="takeoff-color-dot" style="background:${c.color};"></span>
+          <span class="takeoff-template-picker-name">${escapeHtml(c.name)}</span>
+          <span class="muted">Continue</span>
+        </button>`
+        )
+        .join('')}
+    </div>
+    <div class="modal-actions">
+      <button type="button" id="modal-cancel">Cancel</button>
+      <button type="button" id="modal-create-another">Create another</button>
+    </div>
+  `);
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  document.getElementById('modal-create-another').addEventListener('click', () => {
+    closeModal();
+    onCreateAnother();
+  });
+  document.querySelectorAll('.takeoff-template-picker-row[data-id]').forEach((row) => {
+    row.addEventListener('click', () => {
+      closeModal();
+      activateTakeoffItem(copies.find((c) => c.id === Number(row.dataset.id)));
+    });
+  });
 }
 
 // "From Template" - fetches the global template library once per pane

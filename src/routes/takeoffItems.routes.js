@@ -93,10 +93,19 @@ router.post('/', requireTakeoff, (req, res) => {
   const folderResult = resolveFolderId(folder_id, req.params.projectId);
   if (!folderResult.ok) return res.status(400).json({ error: folderResult.error });
 
+  // Set when borrowed from another project. An original that's since been
+  // deleted (or is in this project) just means no link, not a failed create -
+  // the client warns when the item comes back unlinked.
+  const source = req.body.source_item_id
+    ? db
+        .prepare('SELECT id FROM take_off_items WHERE id = ? AND project_id != ?')
+        .get(req.body.source_item_id, req.params.projectId)
+    : null;
+
   const result = db
     .prepare(
-      `INSERT INTO take_off_items (project_id, name, type, shape, color, properties, formula, output_label, folder_id, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO take_off_items (project_id, name, type, shape, color, properties, formula, output_label, folder_id, created_by, source_item_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       req.params.projectId,
@@ -108,7 +117,8 @@ router.post('/', requireTakeoff, (req, res) => {
       formula ? String(formula).trim() || null : null,
       output_label ? String(output_label).trim() || null : null,
       folderResult.folderId,
-      req.session.user.id
+      req.session.user.id,
+      source ? source.id : null
     );
 
   const item = db.prepare('SELECT * FROM take_off_items WHERE id = ?').get(result.lastInsertRowid);

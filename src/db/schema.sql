@@ -172,6 +172,17 @@ CREATE TABLE IF NOT EXISTS take_off_items (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Compare view's "Not needed" marks: project_id decided it doesn't need
+-- source_item_id (an item belonging to another project). Goes away with
+-- either side.
+CREATE TABLE IF NOT EXISTS take_off_compare_skips (
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source_item_id INTEGER NOT NULL REFERENCES take_off_items(id) ON DELETE CASCADE,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (project_id, source_item_id)
+);
+
 -- Global (not project_id-scoped) organizational grouping for templates -
 -- separate from take_off_folders, which is per-project, since templates
 -- themselves are shared across every project (e.g. "Steel", "Masonry").

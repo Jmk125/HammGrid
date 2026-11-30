@@ -30,6 +30,7 @@
             <div class="segmented" id="takeoff-view-mode">
               <button type="button" data-view="by-item" class="active">By Take-off</button>
               <button type="button" data-view="by-sheet">By Sheet</button>
+              <button type="button" data-view="compare">Compare</button>
               <button type="button" data-view="templates">Templates</button>
               <button type="button" data-view="assemblies">Assemblies</button>
             </div>
@@ -54,6 +55,17 @@
             <tbody></tbody>
           </table>
           <p class="muted" id="takeoff-by-sheet-empty-msg" style="display:none;">No take-offs placed yet.</p>
+        </div>
+
+        <div class="card" id="takeoff-compare-view" style="display:none;">
+          <div id="takeoff-compare-controls">
+            <div class="row" style="margin-bottom: 10px;">
+              <label>Compare to: <select id="takeoff-compare-source"></select></label>
+              <div class="segmented" id="takeoff-compare-filters"></div>
+            </div>
+            <div id="takeoff-compare-body"></div>
+          </div>
+          <p class="muted" id="takeoff-compare-empty-msg" style="display:none;"></p>
         </div>
 
         <div class="card" id="takeoff-templates-view" style="display:none;">

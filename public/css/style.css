@@ -1317,6 +1317,14 @@ tr.doc-selected { background: var(--accent-light); }
 
 .takeoff-expand-btn { font-size: 0.8em; }
 .takeoff-breakdown-row td { background: var(--accent-light); padding: 8px 12px; }
+.takeoff-compare-table td, .takeoff-compare-table th { text-align: left; }
+.takeoff-compare-linked-row td { font-size: 0.9em; color: var(--muted); }
+.takeoff-compare-status { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.takeoff-compare-status.status-used { color: #2e8b57; }
+.takeoff-compare-status.status-partial,
+.takeoff-compare-status.status-empty { color: #b7791f; }
+.takeoff-compare-status.status-notneeded { color: var(--muted); }
+
 .takeoff-breakdown-table { width: auto; }
 .takeoff-breakdown-table th, .takeoff-breakdown-table td { padding: 2px 16px 2px 0; text-align: left; font-size: 0.9em; }
 
