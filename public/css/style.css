@@ -945,6 +945,7 @@ tr.doc-selected { background: var(--accent-light); }
 .pin-peek button, .pin-picker button { padding: 4px 10px; font-size: 0.85em; flex: none; }
 /* width:0 + min-width:100% - header text follows the image's width rather than setting it */
 .pin-peek-header, .pin-peek-warning { width: 0; min-width: 100%; box-sizing: border-box; }
+.pin-peek-header { cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pin-peek-title, .pin-picker-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.9em; }
 .pin-peek-warning { flex-wrap: wrap; background: rgba(245, 158, 11, 0.18); font-size: 0.85em; }
 .pin-peek-warning span { flex: 1 1 160px; }
