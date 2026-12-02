@@ -2314,6 +2314,7 @@ async function enterOverlay(aVersionId, bVersionId) {
     </div>
   `;
   wireOverlayControls();
+  nameOverlayChips(aVersionId, bVersionId);
 
   const statusEl = document.getElementById('pdf-status');
   statusEl.textContent = 'Loading overlay...';
@@ -2327,6 +2328,18 @@ async function enterOverlay(aVersionId, bVersionId) {
   computeOverlay({ fit: true });
   if (saved && [saved[aVersionId], saved[bVersionId]].some((t) => t.tx || t.ty || t.rotation)) {
     showToast('Applied saved alignment. Use Reset to clear it.');
+  }
+}
+
+// With a layer from another project, "A"/"B" alone doesn't say which drawing
+// is which color (the order follows publish date), so name both chips.
+function nameOverlayChips(aVersionId, bVersionId) {
+  if (![aVersionId, bVersionId].some((id) => overlayOtherProjectVersionIds.has(id))) return;
+  for (const [key, versionId] of [['a', aVersionId], ['b', bVersionId]]) {
+    const name = overlayOtherProjectVersionIds.has(versionId)
+      ? overlayExtraVersionLabels.get(versionId)
+      : `${currentSheet.sheet_number} (this project)`;
+    document.getElementById(`overlay-toggle-${key}-chip`).append(`: ${name}`);
   }
 }
 
@@ -2428,25 +2441,61 @@ async function loadOverlayCandidateSheets() {
   return { sheets: lists.flat(), multi };
 }
 
+// Source toggle in the picker: this project (or the "View Multiple" set), or
+// any one other project. Remembered per base project on this device.
+function overlaySourceKey() {
+  return `overlaySource:${projectId}`;
+}
+function getOverlaySource() {
+  try {
+    const v = JSON.parse(localStorage.getItem(overlaySourceKey()));
+    return { other: !!(v && v.other), otherProjectId: v && v.otherProjectId ? String(v.otherProjectId) : '' };
+  } catch {
+    return { other: false, otherProjectId: '' };
+  }
+}
+function saveOverlaySource(source) {
+  try {
+    localStorage.setItem(overlaySourceKey(), JSON.stringify(source));
+  } catch {
+    /* storage unavailable - the choice just won't persist */
+  }
+}
+
 async function openOverlayPicker() {
-  const { sheets, multi } = await loadOverlayCandidateSheets();
+  const { sheets: ownSheets, multi } = await loadOverlayCandidateSheets();
+  const source = getOverlaySource();
+  const otherSheetCache = new Map(); // project id -> sheets
+  let otherProjects = null;
+  let sheets = [];
 
   openModal(`
     <h2>Overlay drawing</h2>
+    <div class="segmented" id="overlay-source-group" style="margin-bottom:10px;">
+      <button type="button" data-source="this">${multi ? 'These projects' : 'This project'}</button>
+      <button type="button" data-source="other">Another project</button>
+    </div>
+    <select id="overlay-project-select" style="margin-bottom:10px;" aria-label="Project to overlay from" hidden></select>
     <input type="text" id="overlay-search" placeholder="Search sheet number or title...">
     <div class="overlay-picker-list" id="overlay-picker-list" style="margin-top:10px;"></div>
     <div class="modal-actions"><button type="button" id="modal-cancel">Cancel</button></div>
   `);
   document.getElementById('modal-cancel').addEventListener('click', closeModal);
 
+  const listEl = document.getElementById('overlay-picker-list');
+  const searchEl = document.getElementById('overlay-search');
+  const selectEl = document.getElementById('overlay-project-select');
+
+  // "View Multiple" grouping/labels only make sense on the first tab.
+  const grouping = () => multi && !source.other;
   const labelFor = (s) =>
-    `${s.sheet_number} - ${s.current_title || ''}${multi && s._otherProject ? `  (${s._projectName})` : ''}`;
+    `${s.sheet_number} - ${s.current_title || ''}${grouping() && s._otherProject ? `  (${s._projectName})` : ''}`;
 
   function renderList(filter) {
-    const listEl = document.getElementById('overlay-picker-list');
     listEl.innerHTML = '';
     const f = filter ? filter.toLowerCase() : '';
-    const matches = (s) => !f || `${s.sheet_number} ${s.current_title || ''} ${s._projectName}`.toLowerCase().includes(f);
+    const matches = (s) =>
+      !f || `${s.sheet_number} ${s.current_title || ''} ${grouping() ? s._projectName : ''}`.toLowerCase().includes(f);
     const addItem = (s) => {
       const item = document.createElement('div');
       item.className = 'overlay-picker-item';
@@ -2471,7 +2520,7 @@ async function openOverlayPicker() {
     const byProject = new Map();
     for (const s of sheets) {
       if (!matches(s)) continue;
-      const key = multi ? s._projectName : '';
+      const key = grouping() ? s._projectName : '';
       if (!byProject.has(key)) byProject.set(key, { other: s._otherProject, sheets: [] });
       byProject.get(key).sheets.push(s);
     }
@@ -2487,13 +2536,96 @@ async function openOverlayPicker() {
         (grouped[disc] = grouped[disc] || []).push(s);
       }
       for (const disc of Object.keys(grouped).sort()) {
-        addLabel(multi ? `${pk} - ${disc}` : disc);
+        addLabel(grouping() ? `${pk} - ${disc}` : disc);
         for (const s of grouped[disc].sort((a, b) => naturalSheetCompare(a.sheet_number, b.sheet_number))) addItem(s);
       }
     }
   }
-  renderList('');
-  document.getElementById('overlay-search').addEventListener('input', (e) => renderList(e.target.value));
+  function showMessage(text) {
+    sheets = [];
+    listEl.innerHTML = '';
+    const el = document.createElement('div');
+    el.className = 'overlay-picker-group-label';
+    el.textContent = text;
+    listEl.appendChild(el);
+  }
+
+  function fillProjectSelect() {
+    selectEl.innerHTML = '';
+    selectEl.appendChild(new Option('Choose a project...', ''));
+    for (const archived of [false, true]) {
+      const members = otherProjects.filter((p) => !!p.archived_at === archived);
+      if (!members.length) continue;
+      let parent = selectEl;
+      if (archived) {
+        parent = selectEl.appendChild(document.createElement('optgroup'));
+        parent.label = 'Archived';
+      }
+      for (const p of members) parent.appendChild(new Option(p.number ? `${p.number} - ${p.name}` : p.name, p.id));
+    }
+  }
+
+  // Each call supersedes the last, so a slow fetch for a choice the user has
+  // since changed never overwrites the list.
+  let sourceRequest = 0;
+  async function showSource() {
+    const request = ++sourceRequest;
+    const stale = () => request !== sourceRequest || !listEl.isConnected;
+    document.querySelectorAll('#overlay-source-group button').forEach((b) => {
+      b.classList.toggle('active', (b.dataset.source === 'other') === source.other);
+    });
+    selectEl.hidden = !source.other;
+    if (!source.other) {
+      sheets = ownSheets;
+      renderList(searchEl.value);
+      return;
+    }
+    try {
+      if (!otherProjects) {
+        showMessage('Loading projects...');
+        const { projects } = await api('GET', '/api/projects');
+        if (stale()) return;
+        otherProjects = projects.filter((p) => String(p.id) !== String(projectId));
+        fillProjectSelect();
+      }
+      const id = source.otherProjectId;
+      const project = otherProjects.find((p) => String(p.id) === id);
+      selectEl.value = project ? id : '';
+      if (!project) {
+        showMessage(otherProjects.length ? 'Choose a project above' : 'There are no other projects');
+        return;
+      }
+      if (!otherSheetCache.has(id)) {
+        showMessage('Loading sheets...');
+        const res = await api('GET', `/api/projects/${id}/sheets`);
+        otherSheetCache.set(id, res.sheets.map((s) => ({ ...s, _projectName: project.name, _otherProject: true })));
+        if (stale()) return;
+      }
+      sheets = otherSheetCache.get(id);
+      if (sheets.length) renderList(searchEl.value);
+      else showMessage('That project has no published sheets');
+    } catch (err) {
+      if (!stale()) showMessage("Couldn't load. Overlaying another project needs a connection.");
+    }
+  }
+
+  document.querySelectorAll('#overlay-source-group button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      source.other = btn.dataset.source === 'other';
+      saveOverlaySource(source);
+      showSource();
+    });
+  });
+  selectEl.addEventListener('change', () => {
+    source.otherProjectId = selectEl.value;
+    saveOverlaySource(source);
+    searchEl.value = '';
+    showSource();
+  });
+  searchEl.addEventListener('input', () => {
+    if (sheets.length) renderList(searchEl.value);
+  });
+  showSource();
 }
 
 // Recently overlaid sheets, per base sheet (the one being viewed), most recent first. Per-device
@@ -2501,6 +2633,7 @@ async function openOverlayPicker() {
 const RECENT_OVERLAY_MAX = 5;
 // version id -> label, for overlay-pair versions that aren't in allVersions (other projects' sheets)
 const overlayExtraVersionLabels = new Map();
+const overlayOtherProjectVersionIds = new Set();
 function recentOverlayKey() {
   return `recentOverlaySheets:${projectId}:${sheetId}`;
 }
@@ -2523,6 +2656,7 @@ function rememberOverlaySheet(id) {
 
 async function pickOverlayTarget(otherSheet) {
   rememberOverlaySheet(otherSheet.id);
+  if (otherSheet._otherProject) overlayOtherProjectVersionIds.add(otherSheet.current_version_id);
   if (otherSheet.current_version_id) {
     overlayExtraVersionLabels.set(
       otherSheet.current_version_id,
