@@ -10,7 +10,7 @@
 // note install() below fails closed: cache.addAll() rejects the whole
 // install if ANY url here 404s (e.g. a renamed/deleted page), so keep this
 // list in sync with public/ or the service worker stops updating entirely.
-const CACHE_NAME = 'app-shell-v34';
+const CACHE_NAME = 'app-shell-v35';
 
 const PRECACHE_URLS = [
   '/',
@@ -49,6 +49,7 @@ const PRECACHE_URLS = [
   '/js/docPicker.js',
   '/js/textbox.js',
   '/js/zoomPan.js',
+  '/js/pinnedDetails.js',
   '/js/fragmentPicker.js',
   '/js/paneOrder.js',
   '/js/takeoffAdvancedFields.js',

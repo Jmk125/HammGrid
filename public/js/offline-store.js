@@ -486,6 +486,13 @@ export async function syncProject(projectId, { onProgress } = {}) {
       // Flags caching is best-effort.
     }
 
+    // Sheet link hotspots and this user's pinned details - best-effort too.
+    try {
+      await syncLinksAndPins(projectId, fetchBlob);
+    } catch (err) {
+      // The sheet viewer also caches these as each sheet is opened online.
+    }
+
     // Documents (RFI/submittal/photo library) - same "best-effort, isolated
     // failure" treatment as take-offs above, though these endpoints don't
     // 403 for anyone with requireAuth - isolating this is still right in
@@ -580,6 +587,7 @@ export async function deleteCachedProject(projectId) {
   const [sheets, markups] = await Promise.all([getCachedSheets(projectId), getCachedMarkupsForSheetProject(projectId)]);
   const versionIds = [...new Set(sheets.map((sheet) => sheet.current_version_id).filter(Boolean))];
   await Promise.all(versionIds.map(deleteVersionAssets));
+  await deleteCachedLinks(projectId, sheets.map((sheet) => sheet.sheet_id));
   await Promise.all(sheets.map((sheet) => idbDelete(db, 'sheets', sheet.id)));
   await Promise.all(markups.map((markup) => idbDelete(db, 'markups', markup.id)));
   await Promise.all([
@@ -644,6 +652,65 @@ function documentAssetKey(versionId) {
 
 export async function getCachedDocumentAsset(versionId) {
   return readAssetFile(documentAssetKey(versionId));
+}
+
+// ---------- Sheet links and pinned details (see pinnedDetails.js) ----------
+// One meta row per sheet: {user_id, version_id, links, lost}. Pins are
+// personal, so readers must check user_id before showing them.
+const linkKey = (projectId, sheetId) => `links:${projectId}:${sheetId}`;
+
+export async function cacheSheetLinks(projectId, sheetId, entry) {
+  const db = await openDb();
+  await putMeta(db, linkKey(projectId, sheetId), entry);
+}
+
+export async function getCachedSheetLinks(projectId, sheetId) {
+  const db = await openDb();
+  const row = await idbGet(db, 'meta', linkKey(projectId, sheetId));
+  return row ? row.value : null;
+}
+
+export async function cachePinImage(imageKey, blob) {
+  await writeAssetFile(imageKey, blob);
+}
+
+export async function getCachedPinImage(imageKey) {
+  return readAssetFile(imageKey);
+}
+
+async function syncLinksAndPins(projectId, fetchBlob) {
+  const res = await fetch(`/api/projects/${projectId}/link-pins/bundle`, { credentials: 'same-origin' });
+  if (!res.ok) return;
+  const { user_id: userId, sheets } = await res.json();
+  const pins = new Map();
+  for (const sheet of sheets) {
+    await cacheSheetLinks(projectId, sheet.sheet_id, { user_id: userId, version_id: sheet.version_id, links: sheet.links, lost: sheet.lost });
+    for (const pin of [...sheet.links.map((l) => l.pin).filter(Boolean), ...sheet.lost]) pins.set(pin.image_key, pin);
+  }
+
+  const db = await openDb();
+  const listKey = `pin-images:${projectId}`;
+  const row = await idbGet(db, 'meta', listKey);
+  for (const key of row ? row.value : []) {
+    if (!pins.has(key)) await deleteAssetFile(key);
+  }
+  await putMeta(db, listKey, [...pins.keys()]);
+  for (const pin of pins.values()) {
+    if (await readAssetFile(pin.image_key)) continue;
+    try {
+      await writeAssetFile(pin.image_key, await fetchBlob(pin.image_url));
+    } catch (err) {
+      // Retried on the next sync, since it still isn't cached.
+    }
+  }
+}
+
+async function deleteCachedLinks(projectId, sheetIds) {
+  const db = await openDb();
+  const listKey = `pin-images:${projectId}`;
+  const row = await idbGet(db, 'meta', listKey);
+  for (const key of row ? row.value : []) await deleteAssetFile(key);
+  await Promise.all([listKey, ...sheetIds.map((id) => linkKey(projectId, id))].map((key) => idbDelete(db, 'meta', key)));
 }
 
 // ---------- Pinned reference pane images (see sheet.js) ----------
