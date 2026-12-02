@@ -5664,7 +5664,7 @@ function showSheetLinkContextMenu(x, y, link, anchorEl) {
        <button type="button" data-action="unpin">Unpin detail</button>`;
   menu.innerHTML = `
     ${pinItems}
-    <button type="button" data-action="go">Go to ${escapeHtml(link.target_sheet_number || 'sheet')}</button>
+    <button type="button" data-action="go">${link.pin ? 'Go to detail' : `Go to ${escapeHtml(link.target_sheet_number || 'sheet')}`}</button>
     <button type="button" data-action="tab">Open in new tab</button>
     <button type="button" data-action="window">Open in new window</button>
     <button type="button" data-action="intab">Open as tab within drawing view</button>
