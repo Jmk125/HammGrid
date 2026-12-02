@@ -1837,6 +1837,7 @@ function renderSheetLinks(links, token) {
   if (!layer || !canvas.width || !canvas.height) return;
   layer.innerHTML = '';
   syncSheetLinkLayer();
+  pinnedDetails.resetHotspots();
 
   for (const link of links) {
     const rect = link.rect || {};
@@ -1879,6 +1880,7 @@ function renderSheetLinks(links, token) {
       e.preventDefault();
       e.stopPropagation();
       if (takeoffLongPressSuppressClick) return; // the long-press just opened the menu
+      if (pinnedDetails.pasteClick(link)) return;
       if (!link.pin) window.location.href = sheetUrl(link.target_sheet_id);
       else if (pointerType === 'mouse') window.location.href = pinnedDetails.focusUrl(link.target_sheet_id, link.pin.region);
       else pinnedDetails.openPeek(link, hotspot, { hover: false });
@@ -1888,13 +1890,15 @@ function renderSheetLinks(links, token) {
     hotspot.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      showSheetLinkContextMenu(e.clientX, e.clientY, link, hotspot);
+      if (!pinnedDetails.isPasting()) showSheetLinkContextMenu(e.clientX, e.clientY, link, hotspot);
     });
     addLongPressContextMenu(hotspot, (x, y) => {
+      if (pinnedDetails.isPasting()) return;
       pinnedDetails.closePeek();
       showSheetLinkContextMenu(x, y, link, hotspot);
     });
     layer.appendChild(hotspot);
+    pinnedDetails.addHotspot(link, hotspot);
   }
 }
 
@@ -1965,6 +1969,7 @@ async function cachePinImages(links) {
 }
 
 async function showVersion(versionId) {
+  pinnedDetails.endPaste(); // the selected links belong to the version being left
   displayedVersionId = versionId;
   exitOverlay(false);
   await renderPdf(versionId);
@@ -2346,6 +2351,7 @@ function exportOverlayImage() {
 
 async function enterOverlay(aVersionId, bVersionId) {
   if (freezeArmed) disarmFreezePane();
+  pinnedDetails.endPaste(); // links are hidden during overlay
   overlayActive = true;
   // #pdf-canvas still holds whatever normal renderPdf() last rendered here
   // (showVersion always calls renderPdf() right after exitOverlay(), so this
@@ -5660,6 +5666,7 @@ function showSheetLinkContextMenu(x, y, link, anchorEl) {
     ? '<button type="button" data-action="pin">Pin detail...</button>'
     : `<button type="button" data-action="show">Show pinned detail</button>
        ${link.pin.check ? '<button type="button" data-action="confirm">Mark pin as checked</button>' : ''}
+       <button type="button" data-action="copy">Copy pin...</button>
        <button type="button" data-action="pin">Re-pin detail...</button>
        <button type="button" data-action="unpin">Unpin detail</button>`;
   menu.innerHTML = `
@@ -5685,6 +5692,7 @@ function showSheetLinkContextMenu(x, y, link, anchorEl) {
   onAction('show', () => pinnedDetails.openPeek(link, anchorEl, { hover: false }));
   onAction('confirm', () => pinnedDetails.confirmPin(link));
   onAction('unpin', () => pinnedDetails.removePin(link.pin.id));
+  onAction('copy', () => pinnedDetails.startPaste(link));
   onAction('go', () => {
     window.location.href = url;
   });

@@ -108,6 +108,65 @@ router.put('/', requireAuth, async (req, res, next) => {
   }
 });
 
+// Copies one pin onto other links to the same sheet, replacing any pin already
+// on them. Each copy gets its own image file, so unpinning or re-pinning one
+// never affects the others.
+router.post('/:pinId/paste', requireAuth, async (req, res, next) => {
+  try {
+    const pin = ownPin(req);
+    if (!pin) return res.status(404).json({ error: 'The copied pin no longer exists.' });
+    const ids = Array.isArray(req.body.link_ids) ? [...new Set(req.body.link_ids.map(Number))] : [];
+    const links = ids.map((id) => getLink(id, req.params.projectId));
+    if (!links.length || links.some((l) => !l)) {
+      return res.status(404).json({ error: 'Some of those links no longer exist - reload the sheet and try again.' });
+    }
+    if (links.some((l) => l.target_sheet_id !== pin.target_sheet_id)) {
+      return res.status(400).json({ error: 'A pin can only be pasted onto links to the same sheet.' });
+    }
+    // Resolved before any insert, so new copies can't shift which pin counts
+    // as already being on a neighboring link.
+    const replaced = links.map((link) => pinOnLink(req, link)).map((p) => (p && p.id !== pin.id ? p : null));
+
+    const copies = [];
+    try {
+      for (const link of links) copies.push({ link, imagePath: await pins.copyPinImage(pin.image_path) });
+    } catch (err) {
+      copies.forEach((c) => pins.removeImage(c.imagePath));
+      throw err;
+    }
+
+    const insert = db.prepare(
+      `INSERT INTO sheet_link_pins (user_id, project_id, source_sheet_id, source_version_id, target_sheet_id,
+         anchor_x, anchor_y, region, confirmed_version_id, image_version_id, image_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const remove = db.prepare('DELETE FROM sheet_link_pins WHERE id = ?');
+    db.transaction(() => {
+      copies.forEach(({ link, imagePath }, i) => {
+        if (replaced[i]) remove.run(replaced[i].id);
+        const center = pins.linkCenter(link.rect);
+        insert.run(
+          req.session.user.id,
+          link.project_id,
+          link.source_sheet_id,
+          link.source_version_id,
+          link.target_sheet_id,
+          center.x,
+          center.y,
+          pin.region,
+          pin.confirmed_version_id,
+          pin.image_version_id,
+          imagePath
+        );
+      });
+    })();
+    replaced.forEach((p) => p && pins.removeImage(p.image_path));
+    res.json({ ok: true, pasted: copies.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // "Looks right": accepts the target's current version and the callout's
 // current position.
 router.post('/:pinId/confirm', requireAuth, (req, res) => {

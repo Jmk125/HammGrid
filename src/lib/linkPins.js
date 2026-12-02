@@ -132,6 +132,14 @@ async function renderPinImage(projectId, pdfPath, versionId, region) {
   return output;
 }
 
+// A second file with the same bytes, keeping the _v<version> suffix.
+async function copyPinImage(imagePath) {
+  const suffix = path.basename(imagePath).replace(/^[^_]+/, '');
+  const output = toPortablePath(path.join(path.dirname(imagePath), `${crypto.randomBytes(8).toString('hex')}${suffix}`));
+  await fs.promises.copyFile(imagePath, output);
+  return output;
+}
+
 function removeImage(imagePath) {
   if (imagePath) fs.rm(imagePath, { force: true }, () => {});
 }
@@ -188,6 +196,7 @@ module.exports = {
   getSheetLinksWithPins,
   getProjectLinkBundle,
   renderPinImage,
+  copyPinImage,
   removeImage,
   refreshStalePins,
 };
