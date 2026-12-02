@@ -19,7 +19,7 @@ from PIL import Image
 # See ocr_region.py: MuPDF diagnostics print to stdout and corrupt the JSON.
 fitz.TOOLS.mupdf_display_errors(False)
 
-TARGET_LONGEST_PX = 1800  # sharp in a ~600px pop-up on a retina screen, with room to enlarge
+TARGET_LONGEST_PX = 3200  # leaves room to zoom in on the ~600px pop-up
 MAX_ZOOM = 8.0
 
 

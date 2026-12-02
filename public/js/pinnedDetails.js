@@ -63,7 +63,7 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
   function scheduleClose() {
     clearTimeout(openTimer);
     openTimer = null;
-    if (!peek || !peek.hover) return;
+    if (!peek || !peek.hover || peek.dragging) return;
     clearTimeout(closeTimer);
     closeTimer = setTimeout(closePeek, HOVER_CLOSE_MS);
   }
@@ -110,7 +110,7 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
       <div class="pin-peek-header">
         <span class="pin-peek-title"><strong>${esc(link.target_sheet_number)}</strong> ${esc(link.target_title)}</span>
         <button type="button" data-action="keep" title="Turn into a floating reference pane">Keep open</button>
-        <button type="button" data-action="go">Go to sheet</button>
+        <button type="button" data-action="go">Go to detail</button>
       </div>
       ${
         pin.check
@@ -119,7 +119,7 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
                <button type="button" data-action="repin">Re-pin</button></div>`
           : ''
       }
-      <div class="pin-peek-image" title="Go to sheet"><span class="muted">Loading...</span></div>
+      <div class="pin-peek-image" title="Scroll or pinch to zoom, drag to pan, double-click to reset"><span class="muted">Loading...</span></div>
     `;
     document.body.appendChild(el);
     const state = { el, linkId: link.id, hover, img: null };
@@ -132,14 +132,14 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
     el.addEventListener('mouseleave', scheduleClose);
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.querySelector('[data-action="go"]').addEventListener('click', go);
-    el.querySelector('.pin-peek-image').addEventListener('click', go);
     el.querySelector('[data-action="keep"]').addEventListener('click', () => {
       if (!state.img) return;
-      const box = state.img.getBoundingClientRect();
+      const box = el.querySelector('.pin-peek-image').getBoundingClientRect(); // not the img, which may be zoomed
       const copy = new Image();
       copy.width = state.img.naturalWidth;
       copy.height = state.img.naturalHeight;
       const src = state.img.src;
+      state.img.style.transform = '';
       state.img = null; // the pane now owns this object URL
       copy.onload = () => {
         keepOpen({ img: copy, left: box.left, top: box.top, width: box.width, height: box.height, versionId: pin.image_version_id, label: link.target_sheet_number });
@@ -174,11 +174,89 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
       box.style.width = `${Math.round(img.naturalWidth * k)}px`;
       box.style.height = `${Math.round(img.naturalHeight * k)}px`;
       box.replaceChildren(img);
+      setupPeekZoom(box, img, state);
       placePeek(el, anchor);
     } catch (err) {
       console.warn('Could not load pinned detail', err);
       if (peek === state) box.innerHTML = '<span class="muted">This pinned detail isn\'t saved on this device yet.</span>';
     }
+  }
+
+  // Zoom and pan within the pinned image. It never shrinks below a full fit,
+  // since there is nothing outside the pinned region to reveal. Listeners all
+  // live on the box, so they go away with the pop-up.
+  function setupPeekZoom(box, img, state) {
+    let zoom = 1;
+    let x = 0;
+    let y = 0;
+    const pointers = new Map();
+
+    function apply() {
+      x = Math.min(0, Math.max(box.clientWidth * (1 - zoom), x));
+      y = Math.min(0, Math.max(box.clientHeight * (1 - zoom), y));
+      img.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+    }
+
+    // Keeps whatever is under (clientX, clientY) in place.
+    function zoomAt(clientX, clientY, factor) {
+      const rect = box.getBoundingClientRect();
+      const cx = clientX - rect.left;
+      const cy = clientY - rect.top;
+      const max = Math.max(8, (2 * img.naturalWidth) / box.clientWidth);
+      const next = Math.min(max, Math.max(1, zoom * factor));
+      x = cx - (cx - x) * (next / zoom);
+      y = cy - (cy - y) * (next / zoom);
+      zoom = next;
+      apply();
+    }
+
+    box.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.15 : 1 / 1.15);
+      },
+      { passive: false }
+    );
+    box.addEventListener('dblclick', () => {
+      zoom = 1;
+      apply();
+    });
+    box.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      box.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      state.dragging = true;
+      clearTimeout(closeTimer);
+    });
+    // One pointer pans; two pinch about (and pan with) their midpoint.
+    box.addEventListener('pointermove', (e) => {
+      const prev = pointers.get(e.pointerId);
+      if (!prev) return;
+      const other = [...pointers].find(([id]) => id !== e.pointerId)?.[1];
+      const next = { x: e.clientX, y: e.clientY };
+      pointers.set(e.pointerId, next);
+      if (!other) {
+        x += next.x - prev.x;
+        y += next.y - prev.y;
+        apply();
+        return;
+      }
+      x += (next.x - prev.x) / 2;
+      y += (next.y - prev.y) / 2;
+      const before = Math.hypot(prev.x - other.x, prev.y - other.y);
+      const after = Math.hypot(next.x - other.x, next.y - other.y);
+      zoomAt((next.x + other.x) / 2, (next.y + other.y) / 2, before ? after / before : 1);
+    });
+    const release = (e) => {
+      if (!pointers.delete(e.pointerId) || pointers.size) return;
+      state.dragging = false;
+      // A mouse released outside the pop-up has, in effect, just left it.
+      if (e.pointerType === 'mouse' && !state.el.matches(':hover')) scheduleClose();
+    };
+    box.addEventListener('pointerup', release);
+    box.addEventListener('pointercancel', release);
   }
 
   // Anything that happens outside the pop-up dismisses it - it is anchored to
