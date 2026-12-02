@@ -42,9 +42,19 @@
           </div>
         </div>
 
+        <div class="card" id="planswift-attach-card" style="display:none;">
+          <h2>Link to a PlanSwift job</h2>
+          <p class="muted">Keeps this project's own (searchable) drawings and connects it to an existing PlanSwift job, so you can pull PlanSwift changes in and send your take-offs across. Set up the job in PlanSwift first with the same sheets. After linking, run "Check for changes" once so sheets are matched to PlanSwift pages by sheet number. Linking itself changes nothing in the job.</p>
+          <div class="row">
+            <input type="text" id="planswift-attach-path" size="60" placeholder="Full path to the job folder, e.g. \\server\share\Jobs\My Job">
+            <button class="primary" type="button" id="planswift-attach-btn">Link job</button>
+            <span class="muted" id="planswift-attach-status"></span>
+          </div>
+        </div>
+
         <div class="card" id="planswift-card" style="display:none;">
           <h2>PlanSwift link</h2>
-          <p class="muted">This project was imported from a PlanSwift job. Refresh pulls changes made in PlanSwift (take-off shapes, items, page scales) into this project. Take-offs you drew here are never touched, and a PlanSwift shape you've edited here is kept as-is.</p>
+          <p class="muted">This project is linked to a PlanSwift job. Refresh pulls changes made in PlanSwift (take-off shapes, items, page scales) into this project. Take-offs you drew here are never touched, and a PlanSwift shape you've edited here is kept as-is.</p>
           <p class="muted" id="planswift-info"></p>
           <div class="row">
             <button class="primary" type="button" id="planswift-check-btn">Check for changes</button>

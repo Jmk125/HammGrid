@@ -63,6 +63,11 @@ Routes: `GET /api/imports/link/:projectId`, `POST /api/imports/refresh`, `POST /
   PlanSwift is deleted here unless edited (then it becomes HammGrid-only). Items take the
   PlanSwift name/color/folder/properties only when those changed in PlanSwift. A page scale is
   taken only when it changed in PlanSwift (or HammGrid had none). Sheets/items are never deleted.
+- **Linking a non-imported project** (e.g. built from searchable PDFs): Project Settings → *Link to a
+  PlanSwift job* → full path to the job folder (`attachJob` in `planswift.js`, `POST /api/imports/link`).
+  Only records `external_source/external_path`; nothing is read or written in the job. The first
+  refresh then links sheets by sheet number (the PlanSwift page name must parse to the same number)
+  and keeps HammGrid's own PDFs. There is no unlink yet.
 - **Older imports** (no links) are linked on their first refresh: sheets by sheet number, items by
   name + type + folder, shapes by identical geometry. The job path comes from the `planswift_import`
   activity-log row. Check the preview's "added" count before applying that first refresh.
