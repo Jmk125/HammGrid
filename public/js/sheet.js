@@ -10,7 +10,12 @@ import {
   putPaneImage,
   getPaneImage,
   deletePaneImage,
+  cacheSheetLinks,
+  getCachedSheetLinks,
+  cachePinImage,
+  getCachedPinImage,
 } from '/js/offline-store.js';
+import { createPinnedDetails } from '/js/pinnedDetails.js';
 import { renderShell, openModal, closeModal, showToast, promptModal, confirmModal } from '/js/shell.js';
 import { setupZoomPan as setupSharedZoomPan } from '/js/zoomPan.js';
 import { setupAdvancedFields, wireNamePreview } from '/js/takeoffAdvancedFields.js';
@@ -75,6 +80,13 @@ function sheetUrl(targetSheetId) {
 let markupsController = null;
 let currentSheet = null;
 let sheetLinkLoadToken = 0;
+let currentUserId = null; // cached link data is only trusted for the user it was saved for
+const pinnedDetails = createPinnedDetails({
+  projectId,
+  targetUrl: sheetUrl,
+  onChanged: () => loadSheetLinks(displayedVersionId),
+  keepOpen: keepPinnedDetailOpen,
+});
 let canManage = false;
 let canTakeoff = false;
 let isAdmin = false;
@@ -557,6 +569,18 @@ function panToRect(fracX, fracY, fracW, fracH) {
   zoomPan.state.y = rect.height / 2 - cy * scale;
   zoomPan.apply();
   suppressInteractionFlag = false;
+}
+
+// Fills the viewport with a region given as 0-1 fractions of the page.
+function focusPageRegion(x, y, w, h) {
+  const canvas = document.getElementById('pdf-canvas');
+  const wrap = document.getElementById('zoom-wrap').getBoundingClientRect();
+  const scale = Math.min(6, 0.95 * Math.min(wrap.width / (w * canvas.width), wrap.height / (h * canvas.height)));
+  userHasZoomedOrPanned = true; // stop the resize observer re-fitting over this
+  zoomPan.state.scale = scale;
+  zoomPan.state.x = wrap.width / 2 - (x + w / 2) * canvas.width * scale;
+  zoomPan.state.y = wrap.height / 2 - (y + h / 2) * canvas.height * scale;
+  zoomPan.apply();
 }
 
 // Fits the whole rendered page inside the viewport on load / version switch,
@@ -1833,40 +1857,110 @@ function renderSheetLinks(links, token) {
       'aria-label',
       `Open ${link.target_sheet_number || 'linked sheet'}${link.target_title ? ` - ${link.target_title}` : ''}`
     );
+    if (link.pin) {
+      hotspot.classList.add('pinned');
+      if (link.pin.check) hotspot.classList.add('pin-check');
+    }
+    // A mouse hovers for the pinned detail and clicks through to the sheet;
+    // touch and pen have no hover, so a tap opens the detail instead.
+    let pointerType = 'mouse';
+    hotspot.addEventListener('pointerdown', (e) => {
+      pointerType = e.pointerType;
+    });
+    if (link.pin) {
+      hotspot.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'mouse' && e.buttons === 0) pinnedDetails.hoverStart(link, hotspot);
+      });
+      hotspot.addEventListener('pointerleave', (e) => {
+        if (e.pointerType === 'mouse') pinnedDetails.hoverEnd();
+      });
+    }
     hotspot.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      window.location.href = sheetUrl(link.target_sheet_id);
+      if (takeoffLongPressSuppressClick) return; // the long-press just opened the menu
+      if (!link.pin) window.location.href = sheetUrl(link.target_sheet_id);
+      else if (pointerType === 'mouse') window.location.href = pinnedDetails.focusUrl(link.target_sheet_id, link.pin.region);
+      else pinnedDetails.openPeek(link, hotspot, { hover: false });
     });
-    // Right-click opens the linked sheet in a new tab instead of navigating
-    // away - same window.open(sheet.html, '_blank') pattern documents.js
-    // already uses for "open sheet" links, so it's the same normal sheet
-    // viewer (with its own back/forward sheet-nav buttons), just in a
-    // separate tab rather than replacing this one.
+    // Right-click (long-press on iPad) for pinning, or for opening the linked
+    // sheet without navigating away from this one.
     hotspot.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      showSheetLinkContextMenu(e.clientX, e.clientY, link.target_sheet_id);
+      showSheetLinkContextMenu(e.clientX, e.clientY, link, hotspot);
+    });
+    addLongPressContextMenu(hotspot, (x, y) => {
+      pinnedDetails.closePeek();
+      showSheetLinkContextMenu(x, y, link, hotspot);
     });
     layer.appendChild(hotspot);
   }
+}
+
+// Turns a pinned detail's pop-up into an ordinary floating reference pane.
+function keepPinnedDetailOpen({ img, left, top, width, height, versionId, label }) {
+  const pane = buildFreezePaneEl({
+    id: `${Date.now()}-${++freezePaneIdCounter}`,
+    contentEl: img,
+    left,
+    top,
+    pinState: 'off',
+    label,
+    displayWidth: width,
+    displayHeight: height,
+    versionId,
+  });
+  pane.setPinState('sheet');
 }
 
 async function loadSheetLinks(versionId) {
   const token = ++sheetLinkLoadToken;
   const layer = ensureSheetLinkLayer();
   if (layer) layer.innerHTML = '';
+  pinnedDetails.closePeek();
+  pinnedDetails.showLost([]);
+  const show = ({ links, lost }) => {
+    if (token !== sheetLinkLoadToken) return;
+    renderSheetLinks(links, token);
+    pinnedDetails.showLost(lost);
+  };
   try {
+    // Saved copy first so hotspots work with no network, then refresh.
+    const cached = await getCachedSheetLinks(projectId, sheetId).catch(() => null);
+    if (cached && cached.version_id === versionId) {
+      const mine = cached.user_id === currentUserId;
+      show(mine ? cached : { links: cached.links.map((l) => ({ ...l, pin: null })), lost: [] });
+    }
     // Scope auto-links to the version actually on screen - see the matching
     // comment in sheetLinks.routes.js for why this can't just default to
     // "current" here.
     const qs = versionId ? `?versionId=${encodeURIComponent(versionId)}` : '';
-    const { links } = await api('GET', `/api/projects/${projectId}/sheets/${sheetId}/links${qs}`);
-    renderSheetLinks(links, token);
+    const data = await api('GET', `/api/projects/${projectId}/sheets/${sheetId}/links${qs}`);
+    if (token !== sheetLinkLoadToken) return;
+    show(data);
+    if (versionId === currentSheet.current_version_id) {
+      await cacheSheetLinks(projectId, sheetId, { ...data, version_id: versionId });
+      cachePinImages(data.links);
+    }
   } catch (err) {
     // Links are helpful navigation sugar, not a blocker for opening a drawing.
     // Keep failures out of the critical render path so sheets stay fast.
     console.warn('Failed to load sheet links', err);
+  }
+}
+
+// So a detail pinned just before losing signal still opens without it.
+async function cachePinImages(links) {
+  for (const { pin } of links) {
+    if (!pin) continue;
+    try {
+      if (await getCachedPinImage(pin.image_key)) continue;
+      const res = await fetch(pin.image_url, { credentials: 'same-origin' });
+      if (res.ok) await cachePinImage(pin.image_key, await res.blob());
+    } catch (err) {
+      return; // offline - the next load or sync picks it up
+    }
   }
 }
 
@@ -5554,19 +5648,46 @@ function showTakeoffContextMenu(x, y, instance, withCopy = false) {
 
 // Reuses #takeoff-context-menu's id/CSS and hideTakeoffContextMenu, same
 // convention every other context menu in this file already follows.
-function showSheetLinkContextMenu(x, y, targetSheetId) {
+function showSheetLinkContextMenu(x, y, link, anchorEl) {
   hideTakeoffContextMenu();
+  const targetSheetId = link.target_sheet_id;
   const menu = document.createElement('div');
   menu.id = 'takeoff-context-menu';
   menu.style.left = `${x}px`;
   menu.style.top = `${y}px`;
-  const url = sheetUrl(targetSheetId);
+  const url = link.pin ? pinnedDetails.focusUrl(targetSheetId, link.pin.region) : sheetUrl(targetSheetId);
+  const pinItems = !link.pin
+    ? '<button type="button" data-action="pin">Pin detail...</button>'
+    : `<button type="button" data-action="show">Show pinned detail</button>
+       ${link.pin.check ? '<button type="button" data-action="confirm">Mark pin as checked</button>' : ''}
+       <button type="button" data-action="pin">Re-pin detail...</button>
+       <button type="button" data-action="unpin">Unpin detail</button>`;
   menu.innerHTML = `
+    ${pinItems}
+    <button type="button" data-action="go">Go to ${escapeHtml(link.target_sheet_number || 'sheet')}</button>
     <button type="button" data-action="tab">Open in new tab</button>
     <button type="button" data-action="window">Open in new window</button>
     <button type="button" data-action="intab">Open as tab within drawing view</button>
   `;
   document.body.appendChild(menu);
+  // The menu is taller with the pin items - keep it on screen.
+  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+
+  const onAction = (action, run) => {
+    menu.querySelector(`[data-action="${action}"]`)?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideTakeoffContextMenu();
+      run();
+    });
+  };
+  onAction('pin', () => pinnedDetails.openPicker(link));
+  onAction('show', () => pinnedDetails.openPeek(link, anchorEl, { hover: false }));
+  onAction('confirm', () => pinnedDetails.confirmPin(link));
+  onAction('unpin', () => pinnedDetails.removePin(link.pin.id));
+  onAction('go', () => {
+    window.location.href = url;
+  });
 
   menu.querySelector('[data-action="tab"]').addEventListener('click', () => {
     hideTakeoffContextMenu();
@@ -9702,6 +9823,7 @@ async function loadSheetOffline() {
 (async function init() {
   const me = await requireSession();
   if (!me) return;
+  currentUserId = me.id;
   canManage = me.role === 'admin' || me.role === 'editor';
   canTakeoff = me.role === 'admin' || !!me.can_takeoff;
   isAdmin = me.role === 'admin';
@@ -9821,6 +9943,12 @@ async function loadSheetOffline() {
 
   await renderPdf(displayedVersionId);
   await markupsController.load();
+
+  // Arriving from a pinned detail: open already zoomed to it.
+  const focus = (params.get('focus') || '').split(',').map(Number);
+  if (focus.length === 4 && focus.every(Number.isFinite) && focus[2] > 0 && focus[3] > 0) {
+    focusPageRegion(...focus);
+  }
 
   if (flagIdParam) {
     const geometry = markupsController.focusMarkup(flagIdParam);

@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { getSheetLinksWithPins, refreshStalePins } = require('../lib/linkPins');
 
 const router = express.Router({ mergeParams: true });
 
@@ -28,25 +29,15 @@ router.get('/', requireAuth, (req, res) => {
   // version's canvas, where they'd land at unrelated positions/sizes. Manual
   // links are unaffected - those persist across versions by design.
   const requestedVersionId = req.query.versionId ? Number(req.query.versionId) : null;
-  const links = db
-    .prepare(
-      `SELECT sl.id, sl.source_sheet_id, sl.source_version_id, sl.target_sheet_id, sl.rect, sl.label, sl.link_type,
-              ts.sheet_number AS target_sheet_number, sv.title AS target_title
-       FROM sheet_links sl
-       JOIN sheets source ON source.id = sl.source_sheet_id
-       JOIN sheets ts ON ts.id = sl.target_sheet_id
-       LEFT JOIN sheet_versions sv ON sv.id = ts.current_version_id
-       WHERE sl.source_sheet_id = ? AND source.project_id = ?
-         AND (sl.link_type = 'manual' OR sl.source_version_id = COALESCE(?, source.current_version_id))
-       ORDER BY sl.created_at, sl.id`
-    )
-    .all(req.params.sheetId, req.params.projectId, requestedVersionId);
-
+  refreshStalePins(req.params.projectId);
   res.json({
-    links: links.map((link) => ({
-      ...link,
-      rect: JSON.parse(link.rect),
-    })),
+    user_id: req.session.user.id,
+    ...getSheetLinksWithPins({
+      projectId: req.params.projectId,
+      sheetId: req.params.sheetId,
+      versionId: requestedVersionId,
+      userId: req.session.user.id,
+    }),
   });
 });
 

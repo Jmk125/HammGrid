@@ -907,6 +907,57 @@ tr.doc-selected { background: var(--accent-light); }
   pointer-events: auto;
 }
 #sheet-link-layer .sheet-link-hotspot:hover { fill: rgba(37, 99, 235, 0.28); }
+#sheet-link-layer .sheet-link-hotspot { -webkit-touch-callout: none; }
+/* Pinned detail: green when good, amber when it needs checking. */
+#sheet-link-layer .sheet-link-hotspot.pinned { fill: rgba(22, 163, 74, 0.2); stroke: rgba(22, 163, 74, 0.95); }
+#sheet-link-layer .sheet-link-hotspot.pinned:hover { fill: rgba(22, 163, 74, 0.34); }
+#sheet-link-layer .sheet-link-hotspot.pinned.pin-check { fill: rgba(245, 158, 11, 0.24); stroke: rgba(217, 119, 6, 0.95); }
+#sheet-link-layer .sheet-link-hotspot.pinned.pin-check:hover { fill: rgba(245, 158, 11, 0.4); }
+
+/* ---------- Pinned details (pinnedDetails.js) ---------- */
+.pin-peek, .pin-picker {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.pin-peek { z-index: 95; /* above freeze panes (90), below context menus (100) */ border-top: 3px solid #16a34a; }
+.pin-peek.pin-peek-check { border-top-color: #d97706; }
+.pin-peek-header, .pin-peek-warning, .pin-picker-header, .pin-picker-footer { display: flex; align-items: center; gap: 8px; padding: 6px 8px; }
+.pin-peek button, .pin-picker button { padding: 4px 10px; font-size: 0.85em; flex: none; }
+/* width:0 + min-width:100% - header text follows the image's width rather than setting it */
+.pin-peek-header, .pin-peek-warning { width: 0; min-width: 100%; box-sizing: border-box; }
+.pin-peek-title, .pin-picker-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.9em; }
+.pin-peek-warning { flex-wrap: wrap; background: rgba(245, 158, 11, 0.18); font-size: 0.85em; }
+.pin-peek-warning span { flex: 1 1 160px; }
+.pin-peek-image { display: flex; align-items: center; justify-content: center; background: #fff; cursor: pointer; align-self: center; }
+.pin-peek-image img { display: block; width: 100%; height: 100%; }
+
+.pin-picker { z-index: 96; }
+.pin-picker-header { cursor: move; touch-action: none; user-select: none; }
+.pin-picker-view { position: relative; flex: 1; overflow: hidden; background: #6b7280; cursor: grab; touch-action: none; user-select: none; }
+.pin-picker-view.panning { cursor: grabbing; }
+.pin-picker-inner { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.pin-picker-inner img { display: block; max-width: none; background: #fff; pointer-events: none; }
+.pin-picker-sharp { position: absolute; background: #fff; pointer-events: none; }
+.pin-picker-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; color: #fff; }
+.pin-picker-footer { position: relative; padding-right: 26px; }
+.pin-picker-footer .muted { flex: 1; font-size: 0.85em; }
+.pin-picker-resize { position: absolute; right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--border) 50%, var(--border) 60%, transparent 60%, transparent 72%, var(--border) 72%, var(--border) 82%, transparent 82%); }
+
+.pin-lost-chip { position: absolute; left: 12px; bottom: 12px; z-index: 20; border-color: #d97706; background: var(--surface); color: var(--text); font-size: 0.85em; }
+.modal:has(.pin-lost-list) { width: 620px; max-width: 94vw; }
+.pin-lost-list { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto; }
+.pin-lost-row { display: flex; align-items: center; gap: 10px; }
+.pin-lost-row > div:nth-child(2) { flex: 1; min-width: 0; }
+.pin-lost-thumb { width: 96px; height: 64px; flex: none; background: #fff; border: 1px solid var(--border); display: flex; }
+.pin-lost-thumb img { width: 100%; height: 100%; object-fit: contain; }
 
 #search-highlight-layer { pointer-events: none; }
 #search-highlight-layer .search-highlight-rect {

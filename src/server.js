@@ -82,6 +82,7 @@ app.use('/api/projects/:projectId/sheets', sheetsRoutes);
 app.use('/api/projects/:projectId/sheets/:sheetId/links', sheetLinksRoutes);
 app.use('/api/projects/:projectId/sheet-links', projectSheetLinksRoutes);
 app.use('/api/projects/:projectId/sheet-text', projectSheetTextRoutes);
+app.use('/api/projects/:projectId/link-pins', require('./routes/linkPins.routes'));
 app.use('/api/projects/:projectId/take-off-items', takeoffItemsRoutes);
 app.use('/api/projects/:projectId/take-off-compare', takeoffCompareRoutes);
 app.use('/api/projects/:projectId/sheets/:sheetId/take-off-instances', takeoffInstancesRoutes);

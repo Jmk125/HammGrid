@@ -375,6 +375,32 @@ CREATE TABLE IF NOT EXISTS sheet_links (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Personal "pinned details": a region of a link's target sheet, shown when the
+-- user hovers (or taps) that callout. Deliberately not a column on sheet_links:
+-- auto links are deleted and re-created on every rescan, so a pin remembers
+-- where its callout was (anchor_*, 0-1 fractions of the source page) and is
+-- re-matched to whatever links exist now - see lib/linkPins.js.
+CREATE TABLE IF NOT EXISTS sheet_link_pins (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source_sheet_id INTEGER NOT NULL REFERENCES sheets(id) ON DELETE CASCADE,
+  source_version_id INTEGER,
+  target_sheet_id INTEGER NOT NULL REFERENCES sheets(id) ON DELETE CASCADE,
+  anchor_x REAL NOT NULL,
+  anchor_y REAL NOT NULL,
+  region TEXT NOT NULL,
+  -- Target version the user last looked at and accepted; differs from the
+  -- target's current version = "check this pin".
+  confirmed_version_id INTEGER NOT NULL,
+  image_version_id INTEGER NOT NULL,
+  image_path TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_sheet_link_pins_source ON sheet_link_pins(user_id, source_sheet_id);
+CREATE INDEX IF NOT EXISTS idx_sheet_link_pins_target ON sheet_link_pins(target_sheet_id);
+
 -- Full-text index of each sheet's drawing content (plain text extracted from
 -- the current published PDF), keyed by sheet_id as the explicit rowid so it
 -- always reflects whichever version is currently published - no separate

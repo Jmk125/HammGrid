@@ -12,6 +12,7 @@ const { computeMatch, needsAttention } = require('../lib/matching');
 const jobStore = require('../lib/jobStore');
 const { toPortablePath } = require('../lib/paths');
 const { scanAutoLinksForSheets } = require('../lib/sheetLinkScanner');
+const { refreshStalePins } = require('../lib/linkPins');
 const { indexTextForSheets } = require('../lib/sheetTextIndex');
 
 // Burst walks every page sequentially (PyMuPDF render + thumbnail + preview),
@@ -607,6 +608,8 @@ router.post('/:revisionId/publish', requireRole('admin', 'editor'), async (req, 
 
   const scanUserId = req.session.user.id;
   setImmediate(async () => {
+    // Queued ahead of the rescan so pinned details catch up quickly.
+    refreshStalePins(revision.project_id);
     try {
       await scanAutoLinksForSheets({
         projectId: revision.project_id,
