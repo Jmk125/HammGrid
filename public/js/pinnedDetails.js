@@ -9,6 +9,27 @@ import { getCachedAsset, getCachedPinImage, cachePinImage } from '/js/offline-st
 
 const HOVER_OPEN_MS = 250;
 const HOVER_CLOSE_MS = 300;
+const PEEK_MIN_WIDTH = 280;
+const RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+// Preferred pop-up widths, per device. Keyed by what is shown rather than pin
+// id, so pasted copies of one detail share a size.
+const SIZES_KEY = 'hammgrid-pin-sizes';
+
+const sizeKey = (pin) => `${pin.target_sheet_id}:${[pin.region.x, pin.region.y, pin.region.w, pin.region.h].map((n) => n.toFixed(4)).join(',')}`;
+
+function loadSizes() {
+  try {
+    return JSON.parse(localStorage.getItem(SIZES_KEY)) || {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function saveSize(pin, width) {
+  const sizes = loadSizes();
+  sizes[sizeKey(pin)] = Math.round(width);
+  localStorage.setItem(SIZES_KEY, JSON.stringify(sizes));
+}
 
 function esc(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -44,6 +65,8 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
   let openTimer = null;
   let closeTimer = null;
   let picker = null; // {close}
+  let paste = null; // {source: link, selected: Set of link ids, bar, busy}
+  const hotspots = new Map(); // link id -> {link, el}, for the drawing on screen
 
   const focusUrl = (targetSheetId, region) =>
     `${targetUrl(targetSheetId)}&focus=${[region.x, region.y, region.w, region.h].map((n) => n.toFixed(5)).join(',')}`;
@@ -70,7 +93,7 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
 
   function hoverStart(link, anchorEl) {
     clearTimeout(closeTimer);
-    if (picker || (peek && peek.linkId === link.id)) return;
+    if (picker || paste || (peek && peek.linkId === link.id)) return;
     clearTimeout(openTimer);
     openTimer = setTimeout(() => openPeek(link, anchorEl, { hover: true }), HOVER_OPEN_MS);
   }
@@ -97,7 +120,7 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
   async function openPeek(link, anchorEl, { hover }) {
     const pin = link.pin;
     closePeek();
-    if (picker || !pin || !anchorEl.isConnected) return;
+    if (picker || paste || !pin || !anchorEl.isConnected) return;
     const anchor = anchorEl.getBoundingClientRect();
     const el = document.createElement('div');
     el.className = `pin-peek${pin.check ? ' pin-peek-check' : ''}`;
@@ -158,6 +181,7 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
 
     // Size the image box before it loads so the pop-up doesn't jump.
     const box = el.querySelector('.pin-peek-image');
+    const saved = loadSizes()[sizeKey(pin)];
     const maxW = Math.min(640, window.innerWidth - 24);
     const maxH = Math.min(480, window.innerHeight * 0.65);
     box.style.width = `${Math.min(maxW, 420)}px`;
@@ -170,11 +194,16 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
         return;
       }
       state.img = img;
-      const k = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+      // A size the user chose may exceed the default box, up to the screen.
+      const chrome = el.offsetHeight - box.offsetHeight;
+      const k = saved
+        ? Math.min(saved / img.naturalWidth, (window.innerWidth - 24) / img.naturalWidth, (window.innerHeight - chrome - 24) / img.naturalHeight)
+        : Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
       box.style.width = `${Math.round(img.naturalWidth * k)}px`;
       box.style.height = `${Math.round(img.naturalHeight * k)}px`;
       box.replaceChildren(img);
-      setupPeekZoom(box, img, state);
+      const zoom = setupPeekZoom(box, img, state);
+      setupPeekResize(box, img, state, zoom, pin);
       placePeek(el, anchor);
     } catch (err) {
       console.warn('Could not load pinned detail', err);
@@ -257,6 +286,64 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
     };
     box.addEventListener('pointerup', release);
     box.addEventListener('pointercancel', release);
+
+    // Called after the box changes size, to keep the same part in view.
+    return {
+      rescale(k) {
+        x *= k;
+        y *= k;
+        apply();
+      },
+    };
+  }
+
+  // Edge and corner handles, like a reference pane's. The image keeps its
+  // proportions; the opposite edge stays put.
+  function setupPeekResize(box, img, state, zoom, pin) {
+    const { el } = state;
+    const ratio = img.naturalWidth / img.naturalHeight;
+    for (const dir of RESIZE_DIRS) {
+      const handle = document.createElement('div');
+      handle.className = `freeze-pane-resize-handle freeze-pane-resize-${dir}`;
+      el.appendChild(handle);
+      handle.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        handle.setPointerCapture(e.pointerId);
+        state.dragging = true;
+        clearTimeout(closeTimer);
+        const start = { x: e.clientX, y: e.clientY, w: box.offsetWidth, h: box.offsetHeight, left: el.offsetLeft, top: el.offsetTop, elW: el.offsetWidth, elH: el.offsetHeight };
+        const chromeW = start.elW - start.w;
+        const chromeH = start.elH - start.h;
+        const move = (ev) => {
+          const dw = dir.includes('e') ? ev.clientX - start.x : dir.includes('w') ? start.x - ev.clientX : null;
+          const dh = dir.includes('s') ? ev.clientY - start.y : dir.includes('n') ? start.y - ev.clientY : null;
+          // Corners blend both axes; edges use their own, as a width change.
+          const delta = dw !== null && dh !== null ? (dw + dh * ratio) / 2 : dw !== null ? dw : dh * ratio;
+          const roomW = (dir.includes('w') ? start.left + start.elW : window.innerWidth - start.left) - chromeW - 4;
+          const roomH = (dir.includes('n') ? start.top + start.elH : window.innerHeight - start.top) - chromeH - 4;
+          const width = Math.round(Math.max(PEEK_MIN_WIDTH, Math.min(start.w + delta, roomW, roomH * ratio)));
+          const before = box.offsetWidth;
+          box.style.width = `${width}px`;
+          box.style.height = `${Math.round(width / ratio)}px`;
+          // Measured, since the header can wrap differently at a new width.
+          if (dir.includes('w')) el.style.left = `${start.left + start.elW - el.offsetWidth}px`;
+          if (dir.includes('n')) el.style.top = `${start.top + start.elH - el.offsetHeight}px`;
+          zoom.rescale(width / before);
+        };
+        // Deliberately no close on release: after shrinking, the mouse can end
+        // up outside. The pop-up closes on the next leave or outside click.
+        const up = () => {
+          handle.removeEventListener('pointermove', move);
+          handle.removeEventListener('pointerup', up);
+          handle.removeEventListener('pointercancel', up);
+          state.dragging = false;
+          saveSize(pin, box.offsetWidth);
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+      });
+    }
   }
 
   // Anything that happens outside the pop-up dismisses it - it is anchored to
@@ -274,7 +361,105 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
     if (e.key !== 'Escape') return;
     closePeek();
     if (picker) picker.close();
+    endPaste();
   });
+
+  // ---------- Copy a pin and paste it onto other links ----------
+
+  // Only links to the same sheet can take the pin.
+  const pasteTargets = () =>
+    [...hotspots.values()].filter(({ link }) => link.target_sheet_id === paste.source.target_sheet_id && link.id !== paste.source.id);
+
+  function paintPaste() {
+    for (const { link, el } of hotspots.values()) {
+      const isSource = !!paste && link.id === paste.source.id;
+      const isTarget = !!paste && !isSource && link.target_sheet_id === paste.source.target_sheet_id;
+      el.classList.toggle('paste-source', isSource);
+      el.classList.toggle('paste-target', isTarget);
+      el.classList.toggle('paste-selected', isTarget && paste.selected.has(link.id));
+      el.classList.toggle('paste-dim', !!paste && !isSource && !isTarget);
+    }
+    if (!paste) return;
+    const total = pasteTargets().length;
+    const count = paste.selected.size;
+    paste.bar.querySelector('[data-role="count"]').textContent = `${count} of ${total} selected`;
+    paste.bar.querySelector('[data-action="all"]').textContent = count === total ? 'Select none' : `Select all ${total}`;
+    const go = paste.bar.querySelector('[data-action="paste"]');
+    go.disabled = !count || paste.busy;
+    go.textContent = paste.busy ? 'Pasting...' : 'Paste';
+  }
+
+  function endPaste() {
+    if (!paste) return;
+    paste.bar.remove();
+    paste = null;
+    paintPaste();
+  }
+
+  function startPaste(link) {
+    closePeek();
+    endPaste();
+    const others = [...hotspots.values()].some((h) => h.link.target_sheet_id === link.target_sheet_id && h.link.id !== link.id);
+    if (!others) {
+      showToast(`There are no other ${link.target_sheet_number} links on this drawing.`, 'error');
+      return;
+    }
+    const bar = document.createElement('div');
+    bar.className = 'selection-bar pin-paste-bar';
+    bar.innerHTML = `
+      <span>Click the <strong>${esc(link.target_sheet_number)}</strong> links to paste this pin onto &middot; <span data-role="count"></span></span>
+      <button type="button" data-action="all"></button>
+      <button type="button" class="primary" data-action="paste">Paste</button>
+      <button type="button" data-action="cancel">Cancel</button>
+    `;
+    paste = { source: link, selected: new Set(), bar, busy: false };
+    document.body.appendChild(bar);
+    bar.querySelector('[data-action="cancel"]').addEventListener('click', endPaste);
+    bar.querySelector('[data-action="all"]').addEventListener('click', () => {
+      const targets = pasteTargets();
+      paste.selected = new Set(paste.selected.size === targets.length ? [] : targets.map((t) => t.link.id));
+      paintPaste();
+    });
+    bar.querySelector('[data-action="paste"]').addEventListener('click', async () => {
+      const session = paste;
+      session.busy = true;
+      paintPaste();
+      try {
+        const { pasted } = await api('POST', `/api/projects/${projectId}/link-pins/${session.source.pin.id}/paste`, { link_ids: [...session.selected] });
+        showToast(`Pin pasted onto ${pasted} link${pasted === 1 ? '' : 's'}.`, 'success');
+      } catch (err) {
+        showToast(offlineMessage(err, 'Pasting a pin'), 'error');
+        session.busy = false;
+        if (paste === session) paintPaste();
+        return;
+      }
+      if (paste === session) endPaste();
+      onChanged();
+    });
+    paintPaste();
+  }
+
+  // True if the click was a paste selection, so the link mustn't navigate.
+  function pasteClick(link) {
+    if (!paste) return false;
+    if (link.target_sheet_id !== paste.source.target_sheet_id) {
+      showToast(`That link goes to ${link.target_sheet_number}, not ${paste.source.target_sheet_number}.`, 'error');
+    } else if (link.id !== paste.source.id && !paste.busy) {
+      if (!paste.selected.delete(link.id)) paste.selected.add(link.id);
+      paintPaste();
+    }
+    return true;
+  }
+
+  // sheet.js rebuilds the hotspots on every link load; selections survive.
+  function resetHotspots() {
+    hotspots.clear();
+  }
+
+  function addHotspot(link, el) {
+    hotspots.set(link.id, { link, el });
+    if (paste) paintPaste();
+  }
 
   // ---------- Changes ----------
 
@@ -559,5 +744,8 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
     }
   }
 
-  return { openPeek, closePeek, hoverStart, hoverEnd: scheduleClose, openPicker, confirmPin, removePin, showLost, focusUrl };
+  return {
+    openPeek, closePeek, hoverStart, hoverEnd: scheduleClose, openPicker, confirmPin, removePin, showLost, focusUrl,
+    startPaste, endPaste, pasteClick, isPasting: () => !!paste, resetHotspots, addHotspot,
+  };
 }
