@@ -9,6 +9,7 @@
 // Used by routes/imports.routes.js (New project -> Import from PlanSwift) and
 // by the CLI, src/scripts/import-planswift.js.
 const crypto = require('crypto');
+const colorRules = require('../../../public/js/takeoffColorRuleCore');
 const fs = require('fs');
 const path = require('path');
 
@@ -744,7 +745,10 @@ function refreshPackage({ pkgDir, projectId, userId, apply = false }) {
       } else if (hg.external_hash === PUSHED) {
         linkItem.run(item.id, f.hash, hg.id);
       } else if (hg.external_hash !== f.hash) {
-        updItem.run(f.name, f.color, f.properties, folderFor(f.folderNames), f.hash, hg.id);
+        // A color-by-property item keeps following its rule, using the refreshed values.
+        const rule = colorRules.parse(hg.color_rule);
+        const color = rule && !rule.override ? colorRules.compute(rule, JSON.parse(f.properties)) || hg.color : f.color;
+        updItem.run(f.name, color, f.properties, folderFor(f.folderNames), f.hash, hg.id);
         plan.items.updated++;
       }
       if (!hg) {

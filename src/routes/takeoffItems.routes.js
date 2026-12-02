@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db');
 const { requireTakeoff } = require('../middleware/auth');
 const { validateTakeoffProperties } = require('../lib/takeoffProperties');
+const colorRules = require('../../public/js/takeoffColorRuleCore');
 
 const router = express.Router({ mergeParams: true });
 const TYPES = ['linear', 'perimeter', 'area', 'count'];
@@ -93,6 +94,11 @@ router.post('/', requireTakeoff, (req, res) => {
   const folderResult = resolveFolderId(folder_id, req.params.projectId);
   if (!folderResult.ok) return res.status(400).json({ error: folderResult.error });
 
+  const ruleResult = colorRules.validate(req.body.color_rule);
+  if (!ruleResult.ok) return res.status(400).json({ error: ruleResult.error });
+  const rule = ruleResult.rule;
+  const finalColor = (rule && !rule.override && colorRules.compute(rule, propsResult.properties)) || color;
+
   // Set when borrowed from another project. An original that's since been
   // deleted (or is in this project) just means no link, not a failed create -
   // the client warns when the item comes back unlinked.
@@ -104,21 +110,22 @@ router.post('/', requireTakeoff, (req, res) => {
 
   const result = db
     .prepare(
-      `INSERT INTO take_off_items (project_id, name, type, shape, color, properties, formula, output_label, folder_id, created_by, source_item_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO take_off_items (project_id, name, type, shape, color, properties, formula, output_label, folder_id, created_by, source_item_id, color_rule)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       req.params.projectId,
       name.trim(),
       type,
       type === 'count' ? shape : null,
-      color,
+      finalColor,
       JSON.stringify(propsResult.properties),
-      formula ? String(formula).trim() || null : null,
-      output_label ? String(output_label).trim() || null : null,
+      formula ? String(formula ?? '').trim() || null : null,
+      output_label ? String(output_label ?? '').trim() || null : null,
       folderResult.folderId,
       req.session.user.id,
-      source ? source.id : null
+      source ? source.id : null,
+      rule ? JSON.stringify(rule) : null
     );
 
   const item = db.prepare('SELECT * FROM take_off_items WHERE id = ?').get(result.lastInsertRowid);
@@ -145,15 +152,24 @@ router.patch('/:itemId', requireTakeoff, (req, res) => {
     if (!folderResult.ok) return res.status(400).json({ error: folderResult.error });
     folderId = folderResult.folderId;
   }
+  let rule = colorRules.parse(item.color_rule);
+  if (req.body.color_rule !== undefined) {
+    const ruleResult = colorRules.validate(req.body.color_rule);
+    if (!ruleResult.ok) return res.status(400).json({ error: ruleResult.error });
+    rule = ruleResult.rule;
+  }
+  let finalColor = color !== undefined ? color : item.color;
+  if (rule && !rule.override) finalColor = colorRules.compute(rule, JSON.parse(propsJson)) || finalColor;
   db.prepare(
-    'UPDATE take_off_items SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ? WHERE id = ?'
+    'UPDATE take_off_items SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ?, color_rule = ? WHERE id = ?'
   ).run(
     name !== undefined && name.trim() ? name.trim() : item.name,
-    color !== undefined ? color : item.color,
+    finalColor,
     propsJson,
-    formula !== undefined ? String(formula).trim() || null : item.formula,
-    output_label !== undefined ? String(output_label).trim() || null : item.output_label,
+    formula !== undefined ? String(formula ?? '').trim() || null : item.formula,
+    output_label !== undefined ? String(output_label ?? '').trim() || null : item.output_label,
     folderId,
+    rule ? JSON.stringify(rule) : null,
     item.id
   );
   const updated = db.prepare('SELECT * FROM take_off_items WHERE id = ?').get(item.id);

@@ -395,6 +395,11 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_take_off_instances_external ON take_off_
 addColumnIfMissing('take_off_items', 'source_item_id', 'INTEGER REFERENCES take_off_items(id) ON DELETE SET NULL');
 db.exec('CREATE INDEX IF NOT EXISTS idx_take_off_items_source ON take_off_items(source_item_id)');
 
+// "Color by property" rule JSON (see public/js/takeoffColorRuleCore.js), NULL =
+// plain manual color. Items get their own copy from the template they came from.
+addColumnIfMissing('take_off_items', 'color_rule', 'TEXT');
+addColumnIfMissing('take_off_templates', 'color_rule', 'TEXT');
+
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_sheet ON markups(sheet_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_document ON markups(document_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_linked_document ON markups(linked_document_id)');

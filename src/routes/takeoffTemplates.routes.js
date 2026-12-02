@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db');
 const { requireTakeoff } = require('../middleware/auth');
 const { validateTakeoffProperties } = require('../lib/takeoffProperties');
+const colorRules = require('../../public/js/takeoffColorRuleCore');
 
 // Global, not project-scoped (mounted at /api/take-off-templates, not under
 // /api/projects/:projectId/...) - these represent a firm's standardized
@@ -43,10 +44,16 @@ router.post('/', requireTakeoff, (req, res) => {
   const folderResult = resolveFolderId(folder_id);
   if (!folderResult.ok) return res.status(400).json({ error: folderResult.error });
 
+  const ruleResult = colorRules.validate(req.body.color_rule);
+  if (!ruleResult.ok) return res.status(400).json({ error: ruleResult.error });
+  // Overriding is a per-item choice, never part of the blueprint.
+  const rule = ruleResult.rule;
+  if (rule) delete rule.override;
+
   const result = db
     .prepare(
-      `INSERT INTO take_off_templates (name, type, shape, color, properties, formula, output_label, folder_id, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO take_off_templates (name, type, shape, color, properties, formula, output_label, folder_id, created_by, color_rule)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name.trim(),
@@ -54,10 +61,11 @@ router.post('/', requireTakeoff, (req, res) => {
       type === 'count' ? shape : null,
       color,
       JSON.stringify(propsResult.properties),
-      formula ? String(formula).trim() || null : null,
-      output_label ? String(output_label).trim() || null : null,
+      formula ? String(formula ?? '').trim() || null : null,
+      output_label ? String(output_label ?? '').trim() || null : null,
       folderResult.folderId,
-      req.session.user.id
+      req.session.user.id,
+      rule ? JSON.stringify(rule) : null
     );
 
   const template = db.prepare('SELECT * FROM take_off_templates WHERE id = ?').get(result.lastInsertRowid);
@@ -82,15 +90,23 @@ router.patch('/:id', requireTakeoff, (req, res) => {
     if (!folderResult.ok) return res.status(400).json({ error: folderResult.error });
     folderId = folderResult.folderId;
   }
+  let ruleJson = template.color_rule;
+  if (req.body.color_rule !== undefined) {
+    const ruleResult = colorRules.validate(req.body.color_rule);
+    if (!ruleResult.ok) return res.status(400).json({ error: ruleResult.error });
+    if (ruleResult.rule) delete ruleResult.rule.override;
+    ruleJson = ruleResult.rule ? JSON.stringify(ruleResult.rule) : null;
+  }
   db.prepare(
-    'UPDATE take_off_templates SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ? WHERE id = ?'
+    'UPDATE take_off_templates SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ?, color_rule = ? WHERE id = ?'
   ).run(
     name !== undefined && name.trim() ? name.trim() : template.name,
     color !== undefined ? color : template.color,
     propsJson,
-    formula !== undefined ? String(formula).trim() || null : template.formula,
-    output_label !== undefined ? String(output_label).trim() || null : template.output_label,
+    formula !== undefined ? String(formula ?? '').trim() || null : template.formula,
+    output_label !== undefined ? String(output_label ?? '').trim() || null : template.output_label,
     folderId,
+    ruleJson,
     template.id
   );
   const updated = db.prepare('SELECT * FROM take_off_templates WHERE id = ?').get(template.id);
