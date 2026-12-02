@@ -714,6 +714,19 @@ tr.ignored td { opacity: 0.5; }
   color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .takeoff-advanced-body { display: flex; flex-direction: column; gap: 4px; }
+/* "Color by property" (takeoffColorRuleUI.js) */
+.color-rule-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.color-rule-modes { display: flex; gap: 6px; margin-bottom: 10px; }
+.color-rule-pick { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; }
+.color-rule-pick > span:first-child:not(.takeoff-color-dot) { width: 80px; }
+.color-rule-strip { height: 14px; border-radius: 4px; border: 1px solid var(--border); margin-bottom: 6px; }
+.color-rule-result { height: 20px; margin: 4px 0 2px; }
+.color-rule-ends { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.color-rule-slider { display: grid; grid-template-columns: 60px 1fr 22px; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 13px; }
+.color-rule-slider input { width: 100%; padding: 0; border: none; }
+.color-rule-chip { width: 22px; height: 22px; border-radius: 4px; border: 1px solid var(--border); }
+.color-rule-lock { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.field input[type="color"]:disabled { opacity: 0.8; cursor: not-allowed; }
 .takeoff-property-row {
   display: grid; grid-template-columns: 1fr 100px auto;
   gap: 6px; align-items: center; margin-bottom: 6px;

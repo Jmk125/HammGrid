@@ -19,6 +19,7 @@ import { createPinnedDetails } from '/js/pinnedDetails.js';
 import { renderShell, openModal, closeModal, showToast, promptModal, confirmModal } from '/js/shell.js';
 import { setupZoomPan as setupSharedZoomPan } from '/js/zoomPan.js';
 import { setupAdvancedFields, wireNamePreview } from '/js/takeoffAdvancedFields.js';
+import { bindRuleColor, parseColorRule, templateSwatchStyle } from '/js/takeoffColorRuleUI.js';
 import { getDefaultTakeoffFolderId, setDefaultTakeoffFolderId } from '/js/takeoffDefaultFolder.js';
 import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from '/js/takeoffFormula.js';
 import { openFragmentPicker } from '/js/fragmentPicker.js';
@@ -7758,7 +7759,7 @@ function hslToHex(h, s, l) {
 }
 
 // prefill (optional, used by "From Template"): { name, color, shape,
-// properties, formula, outputLabel } - pre-populates everything including
+// properties, formula, outputLabel, colorRule } - pre-populates everything including
 // the Advanced section, which starts expanded whenever there's anything to
 // show there (existing properties/formula, or arriving from a template).
 function openTakeoffNamingModal(type, onDone, prefill) {
@@ -7805,6 +7806,12 @@ function openTakeoffNamingModal(type, onDone, prefill) {
     nestedFolders: true,
   });
   wireNamePreview(document.getElementById('takeoff-name'), document.getElementById('takeoff-name-preview'), advancedRoot, advanced);
+  const ruleColor = bindRuleColor({
+    colorInput: document.getElementById('takeoff-color'),
+    rule: prefill && prefill.colorRule,
+    advanced,
+    advancedRoot,
+  });
 
   // "Save as template" is specific to this one modal (not part of the
   // shared setupAdvancedFields component, which also backs the edit and
@@ -7862,6 +7869,7 @@ function openTakeoffNamingModal(type, onDone, prefill) {
         name,
         type,
         color,
+        color_rule: ruleColor.getRule(),
         shape: selectedShape,
         properties,
         formula: formula || null,
@@ -7881,6 +7889,7 @@ function openTakeoffNamingModal(type, onDone, prefill) {
             name: rawName,
             type,
             color,
+            color_rule: ruleColor.getRule(),
             shape: selectedShape,
             properties,
             formula: formula || null,
@@ -7939,6 +7948,12 @@ function openTakeoffEditModal(item) {
     nestedFolders: true,
   });
   wireNamePreview(document.getElementById('takeoff-edit-name'), document.getElementById('takeoff-edit-name-preview'), editAdvancedRoot, advanced);
+  const ruleColor = bindRuleColor({
+    colorInput: document.getElementById('takeoff-edit-color'),
+    rule: item.color_rule,
+    advanced,
+    advancedRoot: editAdvancedRoot,
+  });
 
   document.getElementById('modal-cancel').addEventListener('click', closeModal);
   document.getElementById('modal-save').addEventListener('click', async () => {
@@ -7951,6 +7966,7 @@ function openTakeoffEditModal(item) {
       await api('PATCH', `/api/projects/${projectId}/take-off-items/${item.id}`, {
         name: resolveTakeoffName(document.getElementById('takeoff-edit-name').value.trim(), properties),
         color: document.getElementById('takeoff-edit-color').value,
+        color_rule: ruleColor.getRule(),
         properties,
         formula: formula || null,
         output_label: outputLabel || null,
@@ -8055,6 +8071,7 @@ async function openExistingItemPickerModal() {
         properties: parseTakeoffProperties(item.properties),
         formula: item.formula || '',
         outputLabel: item.output_label || '',
+        colorRule: parseColorRule(item.color_rule),
         sourceItemId: item.id,
       });
     const alreadyBorrowed = takeoffItems.filter((i) => i.source_item_id === item.id);
@@ -8262,7 +8279,7 @@ async function openTemplatePickerModal() {
       .map(
         (t) => `
         <button type="button" class="takeoff-template-picker-row" data-id="${t.id}">
-          <span class="takeoff-color-dot" style="background:${t.color};"></span>
+          <span class="takeoff-color-dot" style="${templateSwatchStyle(t)}"></span>
           <span class="takeoff-template-picker-name">${escapeHtml(t.name)}</span>
           <span class="muted">${t.type === 'count' ? `count (${t.shape})` : t.type}</span>
         </button>`
@@ -8279,6 +8296,7 @@ async function openTemplatePickerModal() {
           properties: parseTakeoffProperties(template.properties),
           formula: template.formula || '',
           outputLabel: template.output_label || '',
+          colorRule: parseColorRule(template.color_rule),
         });
       });
     });

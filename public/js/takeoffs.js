@@ -1,6 +1,7 @@
 import { renderShell, openModal, closeModal, confirmModal, promptModal, showToast } from '/js/shell.js';
 import { setupAdvancedFields, wireNamePreview, folderChildrenMap, orderedFolderPaths } from '/js/takeoffAdvancedFields.js';
 import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from '/js/takeoffFormula.js';
+import { setupColorRuleEditor, bindRuleColor, templateSwatchStyle } from '/js/takeoffColorRuleUI.js';
 import { getDefaultTakeoffFolderId, setDefaultTakeoffFolderId } from '/js/takeoffDefaultFolder.js';
 import { createCompareView } from '/js/takeoffCompare.js';
 
@@ -1023,7 +1024,7 @@ function renderTemplatesTable() {
           .join('');
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td><span class="takeoff-color-dot" style="background:${t.color};"></span></td>
+        <td><span class="takeoff-color-dot" style="${templateSwatchStyle(t)}"></span></td>
         <td>${escapeHtml(t.name)}</td>
         <td>${escapeHtml(formatType(t))}</td>
         <td><select class="takeoff-template-folder-select" data-id="${t.id}">${folderOptions}</select></td>
@@ -1134,11 +1135,12 @@ function openTemplateModal(template) {
         <option value="diamond">diamond</option>
       </select>
     </div>
-    <div class="field">
+    <div class="field" id="template-color-field">
       <label>Color</label>
       <input type="color" id="template-color" value="${template ? template.color : nextTemplateColor()}">
     </div>
     <div id="template-advanced-root"></div>
+    <div id="template-color-rule-root"></div>
     <p class="error" id="template-error" style="display:none;"></p>
     <div class="modal-actions">
       <button type="button" id="modal-cancel">Cancel</button>
@@ -1162,6 +1164,12 @@ function openTemplateModal(template) {
     folderId: template ? template.folder_id : null,
     onCreateFolder: createTemplateFolder,
   });
+  const colorRule = setupColorRuleEditor(document.getElementById('template-color-rule-root'), {
+    rule: template ? template.color_rule : null,
+    advanced,
+    advancedRoot: document.getElementById('template-advanced-root'),
+    manualColorField: document.getElementById('template-color-field'),
+  });
 
   document.getElementById('modal-cancel').addEventListener('click', closeModal);
   document.getElementById('modal-save').addEventListener('click', async () => {
@@ -1174,13 +1182,15 @@ function openTemplateModal(template) {
     }
     const advancedResult = advanced.validate();
     if (!advancedResult.ok) return;
+    if (!colorRule.validate().ok) return;
     const { properties, formula, outputLabel, folderId } = advanced.getValue();
     const saveBtn = document.getElementById('modal-save');
     saveBtn.disabled = true;
     const body = {
       name,
       type: selectedType,
-      color: document.getElementById('template-color').value,
+      color: colorRule.currentColor() || document.getElementById('template-color').value,
+      color_rule: colorRule.getValue(),
       shape: selectedType === 'count' ? document.getElementById('template-shape').value : null,
       properties,
       formula: formula || null,
@@ -1379,6 +1389,12 @@ function openEditModal(item) {
     nestedFolders: true,
   });
   wireNamePreview(document.getElementById('edit-takeoff-name'), document.getElementById('edit-takeoff-name-preview'), editAdvancedRoot, advanced);
+  const ruleColor = bindRuleColor({
+    colorInput: document.getElementById('edit-takeoff-color'),
+    rule: item.color_rule,
+    advanced,
+    advancedRoot: editAdvancedRoot,
+  });
   document.getElementById('modal-cancel').addEventListener('click', closeModal);
   document.getElementById('modal-save').addEventListener('click', async () => {
     const advancedResult = advanced.validate();
@@ -1390,6 +1406,7 @@ function openEditModal(item) {
       await api('PATCH', `/api/projects/${projectId}/take-off-items/${item.id}`, {
         name: resolveTakeoffName(document.getElementById('edit-takeoff-name').value.trim(), properties),
         color: document.getElementById('edit-takeoff-color').value,
+        color_rule: ruleColor.getRule(),
         properties,
         formula: formula || null,
         output_label: outputLabel || null,

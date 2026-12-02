@@ -10,7 +10,7 @@
 // note install() below fails closed: cache.addAll() rejects the whole
 // install if ANY url here 404s (e.g. a renamed/deleted page), so keep this
 // list in sync with public/ or the service worker stops updating entirely.
-const CACHE_NAME = 'app-shell-v38';
+const CACHE_NAME = 'app-shell-v39';
 
 const PRECACHE_URLS = [
   '/',
@@ -53,6 +53,8 @@ const PRECACHE_URLS = [
   '/js/fragmentPicker.js',
   '/js/paneOrder.js',
   '/js/takeoffAdvancedFields.js',
+  '/js/takeoffColorRuleCore.js',
+  '/js/takeoffColorRuleUI.js',
   '/js/takeoffDefaultFolder.js',
   '/js/takeoffFormula.js',
   '/js/takeoffOmit.js',
