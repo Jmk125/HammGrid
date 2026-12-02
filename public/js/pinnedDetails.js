@@ -117,6 +117,44 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
     el.style.top = `${Math.max(8, Math.min(top, vh - h - 8))}px`;
   }
 
+  // Wherever it's put, enough of the header stays on screen to grab it again.
+  function clampPeek(el, left = el.offsetLeft, top = el.offsetTop) {
+    const keep = 60;
+    el.style.left = `${Math.max(keep - el.offsetWidth, Math.min(left, window.innerWidth - keep))}px`;
+    el.style.top = `${Math.max(0, Math.min(top, window.innerHeight - 40))}px`;
+  }
+
+  // Drag by the title bar, to uncover whatever the pop-up landed on.
+  function setupPeekMove(el, state) {
+    const header = el.querySelector('.pin-peek-header');
+    let drag = null;
+    header.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || drag || e.target.closest('button')) return;
+      e.preventDefault();
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
+      header.setPointerCapture(e.pointerId);
+      state.dragging = true;
+      clearTimeout(closeTimer);
+    });
+    header.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!state.moved && Math.hypot(dx, dy) < 3) return;
+      // Once placed by hand it stays until dismissed, even if opened by hover.
+      state.moved = true;
+      state.hover = false;
+      clampPeek(el, drag.left + dx, drag.top + dy);
+    });
+    const end = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      state.dragging = false;
+    };
+    header.addEventListener('pointerup', end);
+    header.addEventListener('pointercancel', end);
+  }
+
   async function openPeek(link, anchorEl, { hover }) {
     const pin = link.pin;
     closePeek();
@@ -154,6 +192,7 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
     el.addEventListener('mouseenter', () => clearTimeout(closeTimer));
     el.addEventListener('mouseleave', scheduleClose);
     el.addEventListener('contextmenu', (e) => e.preventDefault());
+    setupPeekMove(el, state);
     el.querySelector('[data-action="go"]').addEventListener('click', go);
     el.querySelector('[data-action="keep"]').addEventListener('click', () => {
       if (!state.img) return;
@@ -204,7 +243,8 @@ export function createPinnedDetails({ projectId, targetUrl, onChanged, keepOpen 
       box.replaceChildren(img);
       const zoom = setupPeekZoom(box, img, state);
       setupPeekResize(box, img, state, zoom, pin);
-      placePeek(el, anchor);
+      if (state.moved) clampPeek(el); // stay where the user dragged it
+      else placePeek(el, anchor);
     } catch (err) {
       console.warn('Could not load pinned detail', err);
       if (peek === state) box.innerHTML = '<span class="muted">This pinned detail isn\'t saved on this device yet.</span>';
