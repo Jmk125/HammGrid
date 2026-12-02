@@ -206,7 +206,20 @@ router.get('/link/:projectId', requireAdmin, (req, res) => {
       break;
     }
   }
+  if (!out.linked_source) out.can_link = !!(getImporter('planswift') || {}).attachJob;
   res.json(out);
+});
+
+// Link a project that wasn't imported (e.g. built from searchable PDFs) to an existing PlanSwift job.
+router.post('/link', requireAdmin, (req, res) => {
+  const projectId = Number(req.body && req.body.project_id);
+  const importer = getImporter('planswift');
+  if (!projectId || !importer || !importer.attachJob) return res.status(400).json({ error: 'project_id is required' });
+  try {
+    res.json(importer.attachJob({ projectId, jobPath: req.body.job_path, userId: req.session.user.id }));
+  } catch (err) {
+    sendError(res, err, 'Could not link the PlanSwift job');
+  }
 });
 
 // Re-converts a project's linked PlanSwift job (no sheet images) so it can be compared with

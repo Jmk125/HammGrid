@@ -360,19 +360,42 @@ document.getElementById('settings-form').addEventListener('submit', async (e) =>
 // ---- PlanSwift link (admin, imported projects only) --------------------------
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// Not imported from PlanSwift: offer to link the project to an existing job by path.
+function setupPlanswiftAttach() {
+  document.getElementById('planswift-attach-card').style.display = '';
+  const input = document.getElementById('planswift-attach-path');
+  const btn = document.getElementById('planswift-attach-btn');
+  const statusEl = document.getElementById('planswift-attach-status');
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    statusEl.textContent = 'Linking…';
+    try {
+      const out = await api('POST', '/api/imports/link', { project_id: Number(projectId), job_path: input.value });
+      showToast(`Linked to PlanSwift job ${out.job_name || out.job_path}. Run "Check for changes" to match sheets.`, 'success');
+      location.reload();
+    } catch (err) {
+      statusEl.textContent = `Failed: ${err.message}`;
+      btn.disabled = false;
+    }
+  });
+}
+
 async function setupPlanswiftLink() {
   const card = document.getElementById('planswift-card');
   const infoEl = document.getElementById('planswift-info');
   const btn = document.getElementById('planswift-check-btn');
   const statusEl = document.getElementById('planswift-status');
   const resultEl = document.getElementById('planswift-result');
-  let link;
+  let link, canLink;
   try {
-    ({ linked_source: link } = await api('GET', `/api/imports/link/${projectId}`));
+    ({ linked_source: link, can_link: canLink } = await api('GET', `/api/imports/link/${projectId}`));
   } catch (err) {
     return; // not available - leave the card hidden
   }
-  if (!link) return;
+  if (!link) {
+    if (canLink) setupPlanswiftAttach();
+    return;
+  }
   card.style.display = '';
   const renderInfo = (l) => {
     infoEl.textContent = `Job: ${l.job_path || 'unknown'} · ${l.synced_at ? `last refreshed ${l.synced_at} UTC` : 'never refreshed'}`;

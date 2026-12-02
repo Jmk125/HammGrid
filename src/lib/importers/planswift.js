@@ -567,6 +567,24 @@ function linkInfo(projectId) {
   return { sourcePath, synced_at: project.external_synced_at, linked };
 }
 
+// Links a project that was NOT imported from PlanSwift (e.g. built from the
+// firm's own searchable PDFs) to an existing PlanSwift job, so refresh and push
+// work on it. Only records the job path: the first refresh then matches sheets
+// to PlanSwift pages by sheet number, exactly as it does for older imports.
+// Nothing is read from or written to the job here.
+function attachJob({ projectId, jobPath, userId }) {
+  const project = db.prepare('SELECT id FROM projects WHERE id = ?').get(projectId);
+  if (!project) throw Object.assign(new Error('Project not found'), { status: 404 });
+  if (linkInfo(projectId)) throw Object.assign(new Error('This project is already linked to a PlanSwift job'), { status: 409 });
+  const dir = path.resolve(checkFolder(jobPath));
+  const job = resolveJob(path.dirname(dir), path.basename(dir));
+  db.prepare("UPDATE projects SET external_source = 'planswift', external_path = ?, external_synced_at = NULL WHERE id = ?").run(job.abs, projectId);
+  db.prepare('INSERT INTO activity_log (project_id, actor, action, detail) VALUES (?, ?, ?, ?)').run(
+    projectId, String(userId), 'planswift_attach', JSON.stringify({ source: job.abs, job: job.name || null })
+  );
+  return { job_path: job.abs, job_name: job.name };
+}
+
 // Resolves the project's stored job path to the job folder (the converter
 // input), or throws a user-facing 400/404. Uses the job's own parent folder as
 // the root, so it works wherever the job lives - not only under the current
@@ -831,6 +849,7 @@ module.exports = {
   sheetThumbPath,
   importPackage,
   linkInfo,
+  attachJob,
   resolveLinkedJob,
   refreshPackage,
   // HammGrid -> PlanSwift (planswiftPush.js; required lazily - it uses this module's helpers)
