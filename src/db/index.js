@@ -34,6 +34,8 @@ function addColumnIfMissing(table, column, definition) {
 }
 
 addColumnIfMissing('sheet_versions', 'overlay_path', 'TEXT');
+addColumnIfMissing('staged_sheets', 'number_crop_path', 'TEXT');
+addColumnIfMissing('staged_sheets', 'title_crop_path', 'TEXT');
 
 addColumnIfMissing('markups', 'updated_at', 'TEXT');
 db.exec(`UPDATE markups SET updated_at = created_at WHERE updated_at IS NULL`);

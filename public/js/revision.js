@@ -408,9 +408,15 @@ function renderStagedTable() {
     };
 
     tr.appendChild(td(`<input type="checkbox" class="row-check" data-id="${s.id}">`));
-    tr.appendChild(td(`<img class="thumb" src="/api/staged-sheets/${s.id}/thumb">`));
-    tr.appendChild(td(`<input class="f-number" style="width:100px" value="${escapeAttr(s.corrected_number ?? s.ocr_number ?? '')}">`));
-    tr.appendChild(td(`<input class="f-title" style="width:200px" value="${escapeAttr(s.corrected_title ?? s.ocr_title ?? '')}">`));
+    // Each box's crop sits directly above the field it was read into, so a
+    // misread can be corrected without opening the drawing. Rows that haven't
+    // been read yet have no crops, so show the page thumbnail to identify them.
+    const numberImage = s.number_crop_path
+      ? cropImg(s, 'number-crop', s.number_crop_path, 'Number box')
+      : `<img class="thumb" src="/api/staged-sheets/${s.id}/thumb" alt="Sheet thumbnail">`;
+    const titleImage = s.title_crop_path ? cropImg(s, 'title-crop', s.title_crop_path, 'Title box') : '';
+    tr.appendChild(td(`<div class="read-cell">${numberImage}<input class="f-number" style="width:160px" value="${escapeAttr(s.corrected_number ?? s.ocr_number ?? '')}"></div>`));
+    tr.appendChild(td(`<div class="read-cell">${titleImage}<input class="f-title" style="width:320px" value="${escapeAttr(s.corrected_title ?? s.ocr_title ?? '')}"></div>`));
     tr.appendChild(td(`<input class="f-discipline" style="width:110px" value="${escapeAttr(s.discipline ?? '')}">`));
     tr.appendChild(td(statusSelect(s)));
     tr.appendChild(td(`<input class="f-match-sheet" type="number" style="width:70px" value="${s.match_sheet_id ?? ''}">`));
@@ -485,6 +491,13 @@ function syncRefSheetToSelection() {
   select.value = firstId;
   boxes = { number_box: null, title_box: null };
   loadRefImage();
+}
+
+function cropImg(s, route, filePath, alt) {
+  // The filename changes on every read - using it as the query string makes the
+  // browser fetch the new crop after a re-read.
+  const version = encodeURIComponent(filePath.split('/').pop());
+  return `<img class="read-crop" src="/api/staged-sheets/${s.id}/${route}?v=${version}" alt="${alt}">`;
 }
 
 function statusSelect(s) {

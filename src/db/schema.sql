@@ -460,6 +460,8 @@ CREATE TABLE IF NOT EXISTS staged_sheets (
   discipline TEXT,
   match_status TEXT NOT NULL CHECK (match_status IN ('pending', 'new', 'replacement', 'suspicious', 'ignored')) DEFAULT 'pending',
   match_sheet_id INTEGER REFERENCES sheets(id),
+  number_crop_path TEXT,
+  title_crop_path TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
