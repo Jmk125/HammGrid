@@ -5,7 +5,7 @@
 // network in the path once synced.
 
 const DB_NAME = 'drawing-app';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -48,6 +48,10 @@ function openDb() {
       // them. Unlike every other store this is the ONLY copy of the data,
       // so nothing here is ever cleared by deleteCachedProject/re-sync.
       if (!db.objectStoreNames.contains('photo_outbox')) db.createObjectStore('photo_outbox', { keyPath: 'id', autoIncrement: true });
+      // v7: pinned reference pane captures (see sheet.js) - full-resolution
+      // images are far too big for the localStorage quota that holds the rest
+      // of each pane's state. Local-only, like photo_outbox: never synced.
+      if (!db.objectStoreNames.contains('pane_images')) db.createObjectStore('pane_images', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -640,6 +644,23 @@ function documentAssetKey(versionId) {
 
 export async function getCachedDocumentAsset(versionId) {
   return readAssetFile(documentAssetKey(versionId));
+}
+
+// ---------- Pinned reference pane images (see sheet.js) ----------
+export async function putPaneImage(id, blob) {
+  const db = await openDb();
+  await idbPut(db, 'pane_images', { id, blob });
+}
+
+export async function getPaneImage(id) {
+  const db = await openDb();
+  const row = await idbGet(db, 'pane_images', id);
+  return row ? row.blob : null;
+}
+
+export async function deletePaneImage(id) {
+  const db = await openDb();
+  await idbDelete(db, 'pane_images', id);
 }
 
 // ---------- Photo outbox (see photoOutbox.js) ----------

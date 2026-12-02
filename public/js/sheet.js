@@ -7,6 +7,9 @@ import {
   getCachedTakeoffItems,
   getCachedTakeoffAssemblies,
   getCachedTakeoffInstancesForSheet,
+  putPaneImage,
+  getPaneImage,
+  deletePaneImage,
 } from '/js/offline-store.js';
 import { renderShell, openModal, closeModal, showToast, promptModal, confirmModal } from '/js/shell.js';
 import { setupZoomPan as setupSharedZoomPan } from '/js/zoomPan.js';
@@ -147,6 +150,7 @@ let userHasZoomedOrPanned = false;
 // (and any other future feature needing the raw pdf.js page/viewport) can
 // re-derive positions without re-rendering.
 let currentPdfPage = null;
+let currentPdfVersionId = null; // version currentPdfPage belongs to - lags displayedVersionId while a new one loads
 let currentPdfDoc = null; // owner of currentPdfPage - destroyed once a newer render replaces it, see renderPdfAttempt
 let currentViewport = null;
 let activeSearchTerm = localStorage.getItem(searchStorageKey()) || '';
@@ -1741,6 +1745,7 @@ async function renderPdfAttemptInner(versionId, renderToken, isTimedOut, canvas,
   currentPdfDoc = pdf;
   if (priorPdfDoc && priorPdfDoc !== pdf) priorPdfDoc.destroy();
   currentPdfPage = page;
+  currentPdfVersionId = versionId;
   currentViewport = viewport;
   statusEl.textContent = cachedFile ? '(from local cache)' : '';
   syncSheetLinkLayer();
@@ -3474,9 +3479,11 @@ let freezePaneIdCounter = 0;
 // sheets a given pane reappears on is decided by its own `scope` field, not
 // by which key it's filed under - 'project' reappears on every sheet in the
 // project, 'sheet' only on the `sheetId` it was pinned from (see
-// freezePaneVisibleOnThisSheet). Stored as a plain array of {id, dataUrl,
-// width, height, left, top, boxWidth, boxHeight, collapsed, label,
-// versionId, scope, sheetId} in localStorage; nothing server-side, matching
+// freezePaneVisibleOnThisSheet). Stored as a plain array of {id, width,
+// height, left, top, boxWidth, boxHeight, collapsed, label,
+// versionId, scope, sheetId} in localStorage, with the image itself in
+// IndexedDB under the same id (older entries carry it inline as `dataUrl`
+// instead); nothing server-side, matching
 // the rest of this feature's session-scratch nature (just longer-lived
 // scratch). boxWidth/boxHeight are only present once the user has manually
 // resized the pane (undefined means "stay shrink-to-fit around the image").
@@ -3518,6 +3525,32 @@ function updatePersistedFreezePane(id, patch) {
 
 function removePersistedFreezePane(id) {
   savePersistedFreezePanesList(loadPersistedFreezePanes().filter((p) => p.id !== id));
+  queuePaneImageWrite(() => deletePaneImage(id));
+}
+
+// Image writes/deletes run strictly in call order, so a slow encode of an
+// earlier capture can never land after (and overwrite) a sharper one, or
+// resurrect an image that was just deleted.
+let paneImageQueue = Promise.resolve();
+
+function queuePaneImageWrite(task) {
+  paneImageQueue = paneImageQueue.then(task).catch((err) => {
+    console.warn('Could not update saved reference pane image', err);
+    showToast('Could not save the pinned pane on this device.', 'error');
+  });
+}
+
+function paneImageBlob(contentEl) {
+  let source = contentEl;
+  if (contentEl.tagName !== 'CANVAS') {
+    source = document.createElement('canvas');
+    source.width = contentEl.naturalWidth;
+    source.height = contentEl.naturalHeight;
+    source.getContext('2d').drawImage(contentEl, 0, 0);
+  }
+  return new Promise((resolve, reject) => {
+    source.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Image encode failed'))), 'image/png');
+  });
 }
 
 const FREEZE_PANE_MIN_WIDTH = 80;
@@ -3541,7 +3574,7 @@ function clientPointFromEvent(e) {
 // when rehydrating a persisted pane on a different sheet. The two
 // creation paths below share everything except how the image content is
 // produced.
-function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapsed, boxWidth, boxHeight, versionId }) {
+function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapsed, boxWidth, boxHeight, displayWidth, displayHeight, versionId }) {
   const el = document.createElement('div');
   el.className = 'freeze-pane';
   el.style.left = `${left}px`;
@@ -3586,7 +3619,6 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
   let panX = 0;
   let panY = 0;
   const FREEZE_PANE_MIN_ZOOM = 1;
-  const FREEZE_PANE_MAX_ZOOM = 8;
 
   function applyPaneZoom() {
     const vpRect = viewport.getBoundingClientRect();
@@ -3606,7 +3638,12 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
       const vx = e.clientX - vpRect.left;
       const vy = e.clientY - vpRect.top;
       const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      const newZoom = Math.min(FREEZE_PANE_MAX_ZOOM, Math.max(FREEZE_PANE_MIN_ZOOM, zoomLevel * factor));
+      // At least 8x, and further whenever the capture still has detail left
+      // (a large region shrunk into a small pane) - up to 2 screen px per
+      // image px.
+      const imageWidth = contentEl.naturalWidth || contentEl.width;
+      const maxZoom = Math.max(8, (2 * imageWidth) / vpRect.width);
+      const newZoom = Math.min(maxZoom, Math.max(FREEZE_PANE_MIN_ZOOM, zoomLevel * factor));
       if (newZoom === zoomLevel) return;
       // Zoom-to-cursor: keep whatever content point is under the mouse
       // fixed on screen rather than always zooming toward the corner.
@@ -3651,6 +3688,16 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
   });
 
   document.getElementById('zoom-wrap').appendChild(el);
+  // A new capture holds far more pixels than it should occupy on screen, so
+  // it needs an explicit box (shrink-to-fit would open it at full image
+  // size). displayWidth/Height is the size the boxed area had on screen.
+  if (displayWidth && displayHeight) {
+    const fit = Math.max(1, 180 / displayWidth); // keep the header usable
+    boxWidth = Math.round(displayWidth * fit);
+    boxHeight = Math.round(displayHeight * fit) + el.querySelector('.freeze-pane-header').offsetHeight;
+    el.style.width = `${boxWidth}px`;
+    el.style.height = `${boxHeight}px`;
+  }
   freezePanes.push({ id, el, versionId });
   applyFreezePaneOverlayColor(el, versionId);
 
@@ -3690,15 +3737,15 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
       removePersistedFreezePane(id);
       return;
     }
+    saveImage();
     savePersistedFreezePane({
       id,
-      dataUrl: contentEl.tagName === 'CANVAS' ? contentEl.toDataURL('image/png') : contentEl.src,
       width: contentEl.width || contentEl.naturalWidth,
       height: contentEl.height || contentEl.naturalHeight,
       left: el.offsetLeft,
       top: el.offsetTop,
       boxWidth: el.style.width ? el.offsetWidth : undefined,
-      boxHeight: el.style.height ? el.offsetHeight : undefined,
+      boxHeight: el.style.height ? el.offsetHeight : parseFloat(el.dataset.expandedHeight) || undefined,
       collapsed: el.classList.contains('freeze-pane-collapsed'),
       label: labelInput.value,
       versionId,
@@ -3707,6 +3754,21 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
     });
   }
   pinBtn.addEventListener('click', () => setPinState(PIN_NEXT[currentPinState]));
+
+  function saveImage() {
+    queuePaneImageWrite(async () => putPaneImage(id, await paneImageBlob(contentEl)));
+  }
+
+  // Swaps in a sharper render of the same area (canvas captures only).
+  function replaceImage(sharper) {
+    if (!el.isConnected) return;
+    contentEl.width = sharper.width;
+    contentEl.height = sharper.height;
+    contentEl.getContext('2d').drawImage(sharper, 0, 0);
+    if (!isPinned()) return;
+    saveImage();
+    updatePersistedFreezePane(id, { width: sharper.width, height: sharper.height });
+  }
 
   labelInput.addEventListener('input', () => {
     if (isPinned()) updatePersistedFreezePane(id, { label: labelInput.value });
@@ -3905,15 +3967,56 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
     handle.addEventListener('touchstart', startResize, { passive: false });
   });
 
-  return { setPinState };
+  return { setPinState, replaceImage };
 }
 
-function createFreezePane(rect) {
+// Pixel budget for one pane's image - sharp enough to read notes after
+// zooming in, while staying well under iPad Safari's canvas size ceiling.
+const FREEZE_CAPTURE_MAX_PIXELS = 12e6;
+const FREEZE_CAPTURE_MAX_UPSCALE = 3; // over the sheet canvas's own resolution
+
+// Re-renders just the boxed area from the PDF's vectors at higher resolution
+// than #pdf-canvas holds. Resolves null when that isn't possible or worth it,
+// leaving the pane on its direct canvas copy.
+async function renderSharpRegion(rect, versionId) {
+  // Overlay shows preview images, and PlanSwift imports are a raster that is
+  // too heavy to decode again on iPad (see useStretchedPreview).
+  if (overlayActive || !currentPdfPage || currentPdfVersionId !== versionId || isPlanswiftRaster(versionId)) return null;
+  const k = Math.min(FREEZE_CAPTURE_MAX_UPSCALE, Math.sqrt(FREEZE_CAPTURE_MAX_PIXELS / (rect.width * rect.height)));
+  if (k < 1.15) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(rect.width * k);
+  canvas.height = Math.round(rect.height * k);
+  const viewport = currentPdfPage.getViewport({ scale: currentRenderScale * k, offsetX: -rect.x * k, offsetY: -rect.y * k });
+  try {
+    await currentPdfPage.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  } catch (err) {
+    console.warn('Sharp reference pane render failed', err); // e.g. sheet changed mid-render
+    return null;
+  }
+  return canvas;
+}
+
+function createFreezePane(dragRect) {
   const pdfCanvas = document.getElementById('pdf-canvas');
   const svg = document.getElementById('markup-svg');
   const scale = zoomPan ? zoomPan.state.scale : 1;
-  const destW = Math.max(1, Math.round(rect.width * scale));
-  const destH = Math.max(1, Math.round(rect.height * scale));
+  // Clip to the sheet, so a drag past its edge doesn't pad the capture.
+  const x = Math.max(0, dragRect.x);
+  const y = Math.max(0, dragRect.y);
+  const rect = {
+    x,
+    y,
+    width: Math.min(pdfCanvas.width, dragRect.x + dragRect.width) - x,
+    height: Math.min(pdfCanvas.height, dragRect.y + dragRect.height) - y,
+  };
+  if (rect.width < 1 || rect.height < 1) return;
+  // Copy at the sheet canvas's own resolution, NOT the on-screen size: how far
+  // out the user is zoomed only decides how big the pane opens, never how much
+  // detail it holds.
+  const shrink = Math.min(1, Math.sqrt(FREEZE_CAPTURE_MAX_PIXELS / (rect.width * rect.height)));
+  const destW = Math.max(1, Math.round(rect.width * shrink));
+  const destH = Math.max(1, Math.round(rect.height * shrink));
 
   const captureCanvas = document.createElement('canvas');
   captureCanvas.width = destW;
@@ -3944,9 +4047,14 @@ function createFreezePane(rect) {
     left: screenX,
     top: screenY,
     pinState: 'off',
+    displayWidth: rect.width * scale,
+    displayHeight: rect.height * scale,
     versionId,
   });
   pane.setPinState('sheet');
+  renderSharpRegion(rect, versionId).then((sharper) => {
+    if (sharper) pane.replaceImage(sharper);
+  });
 }
 
 // A "sheet"-scoped entry only comes back on the sheet it was pinned from;
@@ -3958,11 +4066,17 @@ function freezePaneVisibleOnThisSheet(entry) {
   return scope === 'project' || String(entry.sheetId) === String(sheetId);
 }
 
-function restorePersistedFreezePanes() {
+async function restorePersistedFreezePanes() {
   for (const entry of loadPersistedFreezePanes()) {
     if (!freezePaneVisibleOnThisSheet(entry)) continue;
+    let src = entry.dataUrl;
+    if (!src) {
+      const blob = await getPaneImage(entry.id).catch(() => null);
+      if (!blob) continue;
+      src = URL.createObjectURL(blob);
+    }
     const img = document.createElement('img');
-    img.src = entry.dataUrl;
+    img.src = src;
     img.width = entry.width;
     img.height = entry.height;
     buildFreezePaneEl({
