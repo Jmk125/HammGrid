@@ -380,7 +380,7 @@ router.post('/:revisionId/ocr', requireRole('admin', 'editor'), (req, res) => {
       `UPDATE staged_sheets SET
          region_scope = ?, ocr_number = ?, ocr_number_confidence = ?,
          ocr_title = ?, ocr_title_confidence = ?, discipline = ?,
-         match_status = ?, match_sheet_id = ?
+         match_status = ?, match_sheet_id = ?, number_crop_path = ?, title_crop_path = ?
        WHERE id = ?`
     );
 
@@ -389,6 +389,12 @@ router.post('/:revisionId/ocr', requireRole('admin', 'editor'), (req, res) => {
       for (const id of staged_sheet_ids) {
         const staged = db.prepare('SELECT * FROM staged_sheets WHERE id = ? AND revision_id = ?').get(id, revision.id);
         if (staged) {
+          // A fresh filename per read, so a re-read with new boxes can't be
+          // masked by the browser still holding the previous crop. Lives next
+          // to the staged PDF, so publish's staging cleanup removes it.
+          const cropBase = `${staged.pdf_path.replace(/\.pdf$/i, '')}_${crypto.randomUUID().slice(0, 8)}`;
+          const numberCrop = toPortablePath(`${cropBase}_numcrop.webp`);
+          const titleCrop = toPortablePath(`${cropBase}_titlecrop.webp`);
           const ocr = await queue.enqueue(() =>
             runPython(OCR_SCRIPT, [
               staged.pdf_path,
@@ -396,6 +402,10 @@ router.post('/:revisionId/ocr', requireRole('admin', 'editor'), (req, res) => {
               JSON.stringify(title_box),
               '--tesseract-cmd',
               config.tesseractPath,
+              '--number-crop-out',
+              numberCrop,
+              '--title-crop-out',
+              titleCrop,
             ])
           );
           const match = computeMatch(db, revision.project_id, ocr.number_text, ocr.title_text, prefixMap);
@@ -409,8 +419,13 @@ router.post('/:revisionId/ocr', requireRole('admin', 'editor'), (req, res) => {
             match.discipline,
             match.match_status,
             match.match_sheet_id,
+            ocr.number_crop_saved ? numberCrop : null,
+            ocr.title_crop_saved ? titleCrop : null,
             id
           );
+          for (const old of [staged.number_crop_path, staged.title_crop_path]) {
+            if (old) fs.rm(old, { force: true }, () => {});
+          }
         }
         done += 1;
         jobStore.updateProgress(jobId, done, staged_sheet_ids.length);

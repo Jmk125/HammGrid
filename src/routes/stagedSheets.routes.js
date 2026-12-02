@@ -28,6 +28,8 @@ function serveFile(pathColumn, contentType) {
 router.get('/:id/thumb', requireAuth, serveFile('thumb_path', 'image/webp'));
 router.get('/:id/preview', requireAuth, serveFile('preview_path', 'image/webp'));
 router.get('/:id/pdf', requireAuth, serveFile('pdf_path', 'application/pdf'));
+router.get('/:id/number-crop', requireAuth, serveFile('number_crop_path', 'image/webp'));
+router.get('/:id/title-crop', requireAuth, serveFile('title_crop_path', 'image/webp'));
 
 // Not gated to the revision still being a draft - staged sheets can exist
 // (and need review/correction) on an already-published revision too, when
@@ -86,7 +88,8 @@ router.delete('/:id', requireRole('admin', 'editor'), (req, res) => {
   if (!staged) return;
 
   db.prepare('DELETE FROM staged_sheets WHERE id = ?').run(staged.id);
-  for (const p of [staged.pdf_path, staged.thumb_path, staged.preview_path]) {
+  const { pdf_path, thumb_path, preview_path, number_crop_path, title_crop_path } = staged;
+  for (const p of [pdf_path, thumb_path, preview_path, number_crop_path, title_crop_path]) {
     if (p) fs.rm(p, { force: true }, () => {});
   }
   res.json({ ok: true });

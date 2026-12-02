@@ -412,6 +412,11 @@ tr.ignored td { opacity: 0.5; }
 .pill.snapshot, .pill.draft { background: #e0e7ff; color: #3730a3; }
 
 .thumb { width: 80px; height: auto; border: 1px solid var(--border); border-radius: 4px; }
+/* Review table: what was read from a box, stacked over the editable result.
+   The crop is a piece of a drawing, so it keeps a white backing in dark theme. */
+.read-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.read-crop { display: block; max-width: 320px; max-height: 64px; background: #fff; border: 1px solid var(--border); border-radius: 4px; }
+#staged-table td:nth-child(2) .read-crop { max-width: 160px; }
 
 .error { color: var(--danger); margin: 8px 0; }
 .muted { color: var(--muted); font-size: 13px; }

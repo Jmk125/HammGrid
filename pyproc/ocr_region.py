@@ -3,7 +3,10 @@ OCR the number-box and title-box regions of a single-sheet PDF.
 
 Usage:
     python ocr_region.py <sheet_pdf> <number_box_json> <title_box_json> \
-        [--tesseract-cmd PATH]
+        [--tesseract-cmd PATH] [--number-crop-out PATH] [--title-crop-out PATH]
+
+The optional crop outputs save a small WebP of exactly what was read from each
+box (rotated upright if the rotated reading won), for the review table.
 
 Box JSON is a normalized rect relative to the page: {"x":0,"y":0,"w":1,"h":1}
 (0-1 range), so the same region works across sheets whose page size varies
@@ -40,6 +43,9 @@ TARGET_BOX_HEIGHT_PX = 400
 # Safety cap on zoom for a pathologically short/degenerate box, so a near-
 # zero-height rect can't request an enormous render.
 MAX_ZOOM = 12.0
+# Saved review-table crops are shown small; this keeps them sharp on hi-dpi
+# screens at a few KB each.
+CROP_MAX_SIZE = (800, 160)
 
 # Sheet numbers are single-line, uppercase, and almost always match the
 # small grammar in revision.js (discipline prefix + numeric run).  Keep this
@@ -146,9 +152,19 @@ def _ocr_single(img, config):
     return joined, avg_conf
 
 
+def save_crop(img, out_path):
+    if img is None or not out_path:
+        return False
+    thumb = img.copy()
+    thumb.thumbnail(CROP_MAX_SIZE, Image.LANCZOS)
+    thumb.save(out_path, "WEBP", quality=80)
+    return True
+
+
 def ocr_crop(img, config):
+    """Returns (text, confidence, image in the orientation that was read)."""
     if img is None:
-        return "", 0.0
+        return "", 0.0, None
 
     candidates = [img]
     # A box drawn much taller than it is wide usually means the text inside
@@ -159,14 +175,14 @@ def ocr_crop(img, config):
         candidates.append(img.rotate(-90, expand=True))
         candidates.append(img.rotate(90, expand=True))
 
-    best_text, best_conf = "", -1.0
+    best_text, best_conf, best_img = "", -1.0, img
     for candidate in candidates:
         text, conf = _ocr_single(candidate, config)
         if conf > best_conf:
-            best_text, best_conf = text, conf
+            best_text, best_conf, best_img = text, conf, candidate
     if config == NUMBER_TESSERACT_CONFIG:
         best_text = normalize_sheet_number_text(best_text)
-    return best_text, max(best_conf, 0.0)
+    return best_text, max(best_conf, 0.0), best_img
 
 
 def main():
@@ -175,6 +191,8 @@ def main():
     parser.add_argument("number_box")
     parser.add_argument("title_box")
     parser.add_argument("--tesseract-cmd", default=None)
+    parser.add_argument("--number-crop-out", default=None)
+    parser.add_argument("--title-crop-out", default=None)
     args = parser.parse_args()
 
     if args.tesseract_cmd:
@@ -183,14 +201,19 @@ def main():
     number_box = json.loads(args.number_box)
     title_box = json.loads(args.title_box)
 
-    number_text, number_conf = ocr_crop(render_box_region(args.sheet_pdf, number_box), NUMBER_TESSERACT_CONFIG)
-    title_text, title_conf = ocr_crop(render_box_region(args.sheet_pdf, title_box), TITLE_TESSERACT_CONFIG)
+    number_text, number_conf, number_img = ocr_crop(render_box_region(args.sheet_pdf, number_box), NUMBER_TESSERACT_CONFIG)
+    title_text, title_conf, title_img = ocr_crop(render_box_region(args.sheet_pdf, title_box), TITLE_TESSERACT_CONFIG)
+
+    number_saved = save_crop(number_img, args.number_crop_out)
+    title_saved = save_crop(title_img, args.title_crop_out)
 
     json.dump({
         "number_text": number_text,
         "number_confidence": number_conf,
         "title_text": title_text,
         "title_confidence": title_conf,
+        "number_crop_saved": number_saved,
+        "title_crop_saved": title_saved,
     }, sys.stdout)
 
 
