@@ -987,6 +987,7 @@ tr.doc-selected { background: var(--accent-light); }
 .pin-lost-thumb { width: 96px; height: 64px; flex: none; background: #fff; border: 1px solid var(--border); display: flex; }
 .pin-lost-thumb img { width: 100%; height: 100%; object-fit: contain; }
 
+.sheet-canvas-area { position: relative; }
 #search-highlight-layer { pointer-events: none; }
 #search-highlight-layer .search-highlight-rect {
   fill: rgba(250, 204, 21, 0.55);
@@ -1145,6 +1146,34 @@ tr.doc-selected { background: var(--accent-light); }
 .takeoff-item-total { font-size: 0.85em; white-space: nowrap; }
 .takeoff-row-hide-btn { flex: 0 0 auto; font-size: 0.9em; }
 .takeoff-row-activate-btn { flex: 0 0 auto; font-size: 0.85em; color: #16a34a; }
+.takeoff-row-stop-btn { flex: 0 0 auto; font-size: 0.85em; color: #dc2626; }
+.takeoff-item-row.running { box-shadow: inset 4px 0 0 #16a34a; background: rgba(22, 163, 74, 0.18); font-weight: 600; }
+.takeoff-active-choices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.takeoff-active-choices button { padding: 10px; }
+
+.topbar .topbar-tool-btn { display: inline-flex; align-items: center; justify-content: center; }
+.topbar .topbar-tool-btn:disabled { opacity: 0.4; cursor: default; }
+
+.sheet-canvas-area .sheet-find-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+  padding: 6px 8px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+.sheet-find-bar input { width: 220px; min-width: 0; flex: 1 1 auto; margin: 0; }
+.sheet-find-bar .sheet-find-count { font-size: 0.85em; white-space: nowrap; min-width: 62px; text-align: center; }
+.sheet-find-bar button { flex: 0 0 auto; }
+.sheet-find-bar button:disabled { opacity: 0.4; }
 .takeoff-item-row.takeoff-hidden-item { opacity: 0.45; }
 .takeoff-hide-all-btn { margin-top: 6px; }
 
