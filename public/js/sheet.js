@@ -25,6 +25,8 @@ import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from
 import { openFragmentPicker } from '/js/fragmentPicker.js';
 import { resolvePaneOrder } from '/js/paneOrder.js';
 import { computeOmitHoles } from '/js/takeoffOmit.js';
+import { createTakeoffHistory } from '/js/takeoffHistory.js';
+import { createSheetFind } from '/js/sheetFind.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
 
@@ -624,7 +626,7 @@ function renderSearchTermChip() {
   document.getElementById('clear-search-chip-btn').addEventListener('click', () => {
     activeSearchTerm = '';
     localStorage.removeItem(searchStorageKey());
-    clearSearchHighlights();
+    sheetFind.redraw();
     renderSearchTermChip();
   });
 }
@@ -1775,7 +1777,7 @@ async function renderPdfAttemptInner(versionId, renderToken, isTimedOut, canvas,
   statusEl.textContent = cachedFile ? '(from local cache)' : '';
   syncSheetLinkLayer();
   loadSheetLinks(versionId);
-  drawSearchHighlights(activeSearchTerm);
+  sheetFind.redraw();
   if (canTakeoff) loadSheetTakeoffInstances();
   if (markupsController) markupsController.resync();
 
@@ -3102,57 +3104,26 @@ function clearMeasure() {
   document.getElementById('measure-result').style.display = 'none';
 }
 
-// ---------- Drawing-content search highlight (from viewer.js's grid search) ----------
-function ensureSearchHighlightLayer() {
-  const svg = document.getElementById('markup-svg');
-  let g = svg.querySelector('#search-highlight-layer');
-  if (!g) {
-    g = measureSvgNs('g');
-    g.id = 'search-highlight-layer';
-    svg.appendChild(g);
+// ---------- Find on this drawing (and the drawing list's carried-over search) ----------
+const sheetFind = createSheetFind({
+  pdfjsLib,
+  container: document.querySelector('.sheet-canvas-area'),
+  getPage: () => currentPdfPage,
+  getViewport: () => currentViewport,
+  getRenderScale: () => currentRenderScale,
+  getZoomPan: () => zoomPan,
+  getFallbackTerm: () => activeSearchTerm,
+  onUserMoved: () => {
+    userHasZoomedOrPanned = true;
+  },
+});
+
+function openSheetFind() {
+  if (overlayActive) {
+    showToast('Leave overlay compare to search the drawing.', 'error');
+    return;
   }
-  return g;
-}
-
-function clearSearchHighlights() {
-  ensureSearchHighlightLayer().innerHTML = '';
-}
-
-function drawSearchHighlights(term) {
-  const layer = ensureSearchHighlightLayer();
-  layer.innerHTML = '';
-  if (!term || !currentPdfPage || !currentViewport) return;
-
-  const needle = term.toLowerCase();
-  currentPdfPage
-    .getTextContent()
-    .then((textContent) => {
-      if (term !== activeSearchTerm) return; // a newer search term/render already took over
-      for (const item of textContent.items) {
-        if (!item.str || !item.str.toLowerCase().includes(needle)) continue;
-        // item.transform is in unscaled PDF-point space (same space as
-        // page.getViewport({scale:1})) - combine it with the render
-        // viewport's own transform (which already encodes the render scale
-        // AND the PDF-bottom-up -> canvas-top-down y-flip) to land directly
-        // in canvas-pixel space. This is the standard pdf.js idiom for
-        // positioning text-layer items; everything else in this file already
-        // works in canvas-pixel space so there's no existing helper for it.
-        const tx = pdfjsLib.Util.transform(currentViewport.transform, item.transform);
-        const w = item.width * currentRenderScale;
-        const h = item.height * currentRenderScale;
-        const x = tx[4];
-        const y = tx[5] - h; // tx[4],tx[5] is the text baseline's left point - shift up by height for the top-left corner
-
-        const rect = measureSvgNs('rect');
-        rect.setAttribute('x', x);
-        rect.setAttribute('y', y);
-        rect.setAttribute('width', w);
-        rect.setAttribute('height', h);
-        rect.classList.add('search-highlight-rect');
-        layer.appendChild(rect);
-      }
-    })
-    .catch((err) => console.warn('Search highlight extraction failed', err));
+  sheetFind.toggle();
 }
 
 // ---------- Scale zones (multiple scales per sheet) ----------
@@ -4843,7 +4814,43 @@ function syncTakeoffOverlaySvgVisibility() {
   svg.style.display = takeoffVisible ? '' : 'none';
 }
 
+// Mid-trace Undo goes back one click at a time (an arc is one click's worth of
+// many points): draftMarks holds the point count before each click.
+let draftMarks = [];
+let draftRedo = [];
+function pushDraftPoints(...points) {
+  draftMarks.push(takeoffPoints.length);
+  draftRedo = [];
+  takeoffPoints.push(...points);
+}
+
+function undoDraftStep() {
+  if (awaitingArcThrough || arcThroughPoint) {
+    awaitingArcThrough = false;
+    arcThroughPoint = null;
+    redrawTakeoff();
+    return true;
+  }
+  if (takeoffPoints.length <= continuingSeedPointCount) return false;
+  let mark = draftMarks.pop();
+  while (mark !== undefined && mark >= takeoffPoints.length) mark = draftMarks.pop(); // Backspace already removed these
+  draftRedo.push(takeoffPoints.splice(mark === undefined ? takeoffPoints.length - 1 : Math.max(mark, continuingSeedPointCount)));
+  redrawTakeoff();
+  return true;
+}
+
+function redoDraftStep() {
+  const points = draftRedo.pop();
+  if (!points) return false;
+  draftMarks.push(takeoffPoints.length);
+  takeoffPoints.push(...points);
+  redrawTakeoff();
+  return true;
+}
+
 function clearTakeoffDraft() {
+  draftMarks = [];
+  draftRedo = [];
   takeoffPoints = [];
   awaitingArcThrough = false;
   arcThroughPoint = null;
@@ -4851,6 +4858,7 @@ function clearTakeoffDraft() {
   const liveQtyEl = document.getElementById('takeoff-item-actions-live-qty');
   if (liveQtyEl) liveQtyEl.textContent = '';
   resetLiveTakeoffItemTotals();
+  updateUndoButtons();
 }
 
 // Restores every pane row's total to its last-rendered committed value (see
@@ -5052,6 +5060,7 @@ function redrawTakeoff(livePt) {
 
   updateLiveTakeoffQuantity(linePts);
   updateLiveTakeoffItemTotals(linePts);
+  updateUndoButtons();
   if (linePts.length === 0) return;
 
   const scale = zoomPan ? zoomPan.state.scale : 1;
@@ -5608,7 +5617,7 @@ function showTakeoffContextMenu(x, y, instance, withCopy = false) {
   menu.querySelector('[data-action="activate"]').addEventListener('click', () => {
     hideTakeoffContextMenu();
     const item = takeoffItems.find((i) => i.id === instance.item_id);
-    if (item) activateTakeoffItem(item);
+    if (item) requestActivateItem(item);
   });
   const continueBtn = menu.querySelector('[data-action="continue"]');
   if (continueBtn) {
@@ -5821,9 +5830,9 @@ function openChangeTakeoffItemModal(instance, targets = [instance]) {
         takeoffItems.push({ ...item, total_quantity: 0, instance_count: 0 });
         targetItemId = item.id;
       }
-      for (const t of targets) {
-        await api('PATCH', `/api/take-off-instances/${t.id}`, { item_id: targetItemId });
-      }
+      await inUndoStep(null, async (step) => {
+        for (const t of targets) await patchWithUndo(step, t.id, { item_id: targetItemId });
+      });
       closeModal();
       showToast(many ? `${targets.length} take-offs moved.` : 'Take-off moved.', 'success');
       if (editingInstance && targets.some((t) => t.id === editingInstance.id)) exitTakeoffEditMode();
@@ -6702,12 +6711,7 @@ function openCopySelectionModal() {
       });
       const quantity = type === 'area' ? polygonAreaFeet(points) : polylineLengthFeet(points);
       const perimeter = type === 'area' ? polygonPerimeterFeet(points) : null;
-      await api('POST', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances`, {
-        item_id: item.id,
-        geometry: { points },
-        quantity,
-        perimeter,
-      });
+      await inUndoStep(null, (step) => postTakeoffInstance(step, { item_id: item.id, geometry: { points }, quantity, perimeter }));
       closeModal();
       showToast(`Created "${name}" from the selection.`, 'success');
       await Promise.all([loadTakeoffItems(), loadSheetTakeoffInstances()]);
@@ -6774,12 +6778,7 @@ function openCopySelectionToExistingModal() {
         try {
           const quantity = item.type === 'area' ? polygonAreaFeet(points) : polylineLengthFeet(points);
           const perimeter = item.type === 'area' ? polygonPerimeterFeet(points) : null;
-          await api('POST', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances`, {
-            item_id: item.id,
-            geometry: { points },
-            quantity,
-            perimeter,
-          });
+          await inUndoStep(null, (step) => postTakeoffInstance(step, { item_id: item.id, geometry: { points }, quantity, perimeter }));
           closeModal();
           showToast(`Added to "${item.name}".`, 'success');
           await Promise.all([loadTakeoffItems(), loadSheetTakeoffInstances()]);
@@ -6822,7 +6821,10 @@ function hideTakeoffCrosshair() {
 
 function persistActiveTakeoff() {
   if (activeTakeoffItemId) {
-    localStorage.setItem(takeoffStorageKey(), JSON.stringify({ itemId: activeTakeoffItemId }));
+    localStorage.setItem(
+      takeoffStorageKey(),
+      JSON.stringify({ itemId: activeTakeoffItemId, extraIds: [...multiSelectExtraItemIds] })
+    );
   } else {
     localStorage.removeItem(takeoffStorageKey());
   }
@@ -6959,7 +6961,7 @@ function redrawAssemblyDraft(livePt) {
 // nothing extra is needed here for that. Unlinked slots are simply skipped.
 // left/right are always independent slots (can point at the same item,
 // which just means that item gets two instances - no special-casing needed).
-async function submitAssemblyInstances(assembly, box) {
+async function submitAssemblyInstances(assembly, box, step) {
   const { left, right, top, bottom } = box;
   const corners = [
     { x: left, y: top },
@@ -6981,18 +6983,20 @@ async function submitAssemblyInstances(assembly, box) {
   }
 
   try {
-    await Promise.all(
-      slots.map((s) => {
-        const isArea = s.key === 'area';
-        const quantity = isArea ? polygonAreaFeet(s.points) : polylineLengthFeet(s.points);
-        const perimeter = isArea ? polygonPerimeterFeet(s.points) : null;
-        return api('POST', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances`, {
-          item_id: s.itemId,
-          geometry: { points: s.points },
-          quantity,
-          perimeter,
-        });
-      })
+    await inUndoStep(step, (undoStep) =>
+      allSaved(
+        slots.map((s) => {
+          const isArea = s.key === 'area';
+          const quantity = isArea ? polygonAreaFeet(s.points) : polylineLengthFeet(s.points);
+          const perimeter = isArea ? polygonPerimeterFeet(s.points) : null;
+          return postTakeoffInstance(undoStep, {
+            item_id: s.itemId,
+            geometry: { points: s.points },
+            quantity,
+            perimeter,
+          });
+        })
+      )
     );
     await Promise.all([loadSheetTakeoffInstances(), loadTakeoffItems()]);
     renderTakeoffPane();
@@ -7050,32 +7054,197 @@ function setupAssemblyDrawInteraction() {
   // one's condition could even be checked.
 }
 
-// Shift+click in the pane - adds/removes a same-type item from the current
-// placement's target set (see multiSelectExtraItemIds above). Falls back to
-// a normal single activation when nothing is armed yet, since there's
-// nothing to "add" to.
-function toggleMultiSelectExtraItem(item) {
-  if (!activeTakeoffItemId) {
+// ---------- Several take-offs active at once ----------
+// activeTakeoffItemId is the anchor and multiSelectExtraItemIds ride along:
+// one trace is posted to every one of them.
+function isTakeoffItemRunning(itemId) {
+  return itemId === activeTakeoffItemId || multiSelectExtraItemIds.has(itemId);
+}
+
+// Why `item` can't run alongside what's already active (null = it can).
+function cannotAddReason(item) {
+  if (activeAssemblyId) return 'An assembly runs on its own.';
+  if (continuingInstanceId) return '"Continue Item" extends a single shape, so nothing can run alongside it.';
+  const anchor = takeoffItems.find((i) => i.id === activeTakeoffItemId);
+  if (anchor && anchor.type !== item.type) {
+    return `Only ${anchor.type} items can share a trace with what's active (this is a ${item.type} item).`;
+  }
+  return null;
+}
+
+function addExtraTakeoffItem(item) {
+  multiSelectExtraItemIds.add(item.id);
+  persistActiveTakeoff();
+  renderTakeoffPane();
+  if (takeoffPoints.length) redrawTakeoff();
+}
+
+function activeTakeoffDescription() {
+  if (activeAssemblyId) {
+    const assembly = takeoffAssemblies.find((a) => a.id === activeAssemblyId);
+    return `"${assembly ? assembly.name : 'Assembly'}" is already active`;
+  }
+  if (multiSelectExtraItemIds.size > 0) return `${multiSelectExtraItemIds.size + 1} take-offs are already active`;
+  const anchor = takeoffItems.find((i) => i.id === activeTakeoffItemId);
+  return `"${anchor ? anchor.name : 'A take-off'}" is already active`;
+}
+
+// Resolves 'switch' | 'add' | 'cancel'. Keys are swallowed while it's up so
+// Enter/Escape/Backspace can't reach the take-off underneath.
+function askAlreadyActive({ switchLabel, addLabel, note }) {
+  return new Promise((resolve) => {
+    const backdrop = openModal(`
+      <h2>${escapeHtml(activeTakeoffDescription())}</h2>
+      ${note ? `<p class="muted">${escapeHtml(note)}</p>` : ''}
+      <div class="takeoff-active-choices">
+        ${addLabel ? `<button type="button" class="primary" data-choice="add">${escapeHtml(addLabel)}</button>` : ''}
+        <button type="button" ${addLabel ? '' : 'class="primary"'} data-choice="switch">${escapeHtml(switchLabel)}</button>
+        <button type="button" data-choice="cancel">Cancel</button>
+      </div>
+    `);
+    const done = (choice) => {
+      window.removeEventListener('keydown', onKey, true);
+      observer.disconnect();
+      if (backdrop.isConnected) closeModal();
+      resolve(choice);
+    };
+    const onKey = (e) => {
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        done('cancel');
+      }
+    };
+    // Clicking outside the box closes it without going through a button.
+    const observer = new MutationObserver(() => {
+      if (!backdrop.isConnected) done('cancel');
+    });
+    observer.observe(document.body, { childList: true });
+    window.addEventListener('keydown', onKey, true);
+    backdrop.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => done(b.dataset.choice)));
+    backdrop.querySelector('button').focus();
+  });
+}
+
+// Every user-initiated "activate this item" goes through here, so a second
+// take-off never starts without saying what happens to the first.
+async function requestActivateItem(item) {
+  if (!scaleFeetPerInch) {
+    showToast('Set a scale first.', 'error');
+    return;
+  }
+  if ((!activeTakeoffItemId && !activeAssemblyId) || isTakeoffItemRunning(item.id)) {
     activateTakeoffItem(item);
     return;
   }
-  // Subtract mode is the one exception to "no changing selection mid-trace" -
-  // shift+click there is how you pick which item(s) get the same traced
-  // shape added as new area while the anchor instance gets it subtracted
-  // (see finishTakeoffInstance's subtractingIntoInstanceId branch).
-  if (takeoffPoints.length > 0 || continuingInstanceId) {
-    showToast('Finish or cancel the current trace before changing selected items.', 'error');
+  const reason = cannotAddReason(item);
+  const subtracting = !!subtractingIntoInstanceId;
+  const choice = await askAlreadyActive({
+    switchLabel: subtracting ? `Stop subtracting and switch to "${item.name}"` : `Switch to "${item.name}"`,
+    addLabel: reason ? null : subtracting ? `Also add this shape to "${item.name}"` : multiSelectExtraItemIds.size ? 'Keep all active' : 'Keep both active',
+    note: reason,
+  });
+  if (choice === 'add') addExtraTakeoffItem(item);
+  else if (choice === 'switch') {
+    stopTakeoff();
+    activateTakeoffItem(item);
+  }
+}
+
+async function requestActivateAssembly(assembly) {
+  if (!scaleFeetPerInch) {
+    showToast('Set a scale first.', 'error');
     return;
   }
-  if (item.id === activeTakeoffItemId) return; // already the anchor item
-  const anchorItem = takeoffItems.find((i) => i.id === activeTakeoffItemId);
-  if (!anchorItem || item.type !== anchorItem.type) {
-    showToast(`Only ${anchorItem ? anchorItem.type : 'same-type'} items can be combined in one trace.`, 'error');
+  if (assembly.id === activeAssemblyId) return;
+  if (!activeTakeoffItemId && !activeAssemblyId) {
+    activateAssembly(assembly);
     return;
   }
-  if (multiSelectExtraItemIds.has(item.id)) multiSelectExtraItemIds.delete(item.id);
-  else multiSelectExtraItemIds.add(item.id);
+  if (!['area', 'top', 'bottom', 'left', 'right'].some((k) => assembly[`${k}_item_id`])) {
+    showToast('Link at least one item before drawing with this assembly.', 'error');
+    return;
+  }
+  const subtracting = !!subtractingIntoInstanceId;
+  // Pairing needs Box mode; switching modes would drop a half-drawn trace.
+  const canPair = subtracting && (takeoffPlacementMode === 'box' || takeoffPoints.length === 0);
+  const choice = await askAlreadyActive({
+    switchLabel: subtracting ? `Stop subtracting and switch to "${assembly.name}"` : `Switch to "${assembly.name}"`,
+    addLabel: canPair ? `Also place "${assembly.name}" in this opening` : null,
+    note: canPair && takeoffPlacementMode !== 'box' ? 'Pairing an assembly switches to Box placement.' : null,
+  });
+  if (choice === 'add') {
+    if (takeoffPlacementMode !== 'box') setTakeoffPlacementMode('box');
+    multiSelectExtraAssemblyIds.add(assembly.id);
+    renderTakeoffAssembliesList();
+    renderTakeoffPane();
+  } else if (choice === 'switch') {
+    stopTakeoff();
+    activateAssembly(assembly);
+  }
+}
+
+// Stops just one of the active items. Stopping the anchor hands the trace to
+// the next one; stopping the only one is a normal Stop.
+function stopRunningTakeoffItem(itemId) {
+  if (multiSelectExtraItemIds.has(itemId)) {
+    multiSelectExtraItemIds.delete(itemId);
+  } else if (itemId === activeTakeoffItemId) {
+    if (multiSelectExtraItemIds.size === 0) {
+      stopTakeoff();
+      return;
+    }
+    // An opening being subtracted from this item is finished first; what's
+    // left running goes back to ordinary area placement.
+    if (subtractingIntoInstanceId) {
+      commitTakeoffDraft();
+      subtractingIntoInstanceId = null;
+      multiSelectExtraAssemblyIds = new Set();
+    }
+    const [next] = multiSelectExtraItemIds;
+    multiSelectExtraItemIds.delete(next);
+    activeTakeoffItemId = next;
+    selectedTakeoffItemId = next;
+    lastPlacedInstanceId = null;
+  } else {
+    return;
+  }
+  persistActiveTakeoff();
+  updateTakeoffToolbar();
+  renderTakeoffAssembliesList();
   renderTakeoffPane();
+  redrawTakeoff();
+}
+
+// An item that's gone (removed/deleted) leaves the active set without saving
+// anything to it.
+function dropRunningTakeoffItem(itemId) {
+  if (multiSelectExtraItemIds.delete(itemId)) {
+    persistActiveTakeoff();
+    return;
+  }
+  if (itemId !== activeTakeoffItemId) return;
+  if (multiSelectExtraItemIds.size === 0 || subtractingIntoInstanceId) deactivateTakeoff();
+  else stopRunningTakeoffItem(itemId);
+}
+
+// Shift+click in the pane - the no-questions-asked shortcut to add or remove
+// an item from what's active.
+function toggleMultiSelectExtraItem(item) {
+  if (!activeTakeoffItemId) {
+    requestActivateItem(item);
+    return;
+  }
+  if (isTakeoffItemRunning(item.id)) {
+    stopRunningTakeoffItem(item.id);
+    return;
+  }
+  const reason = cannotAddReason(item);
+  if (reason) {
+    showToast(reason, 'error');
+    return;
+  }
+  addExtraTakeoffItem(item);
 }
 
 // Shift+click on an assembly row while subtracting an area - arms that
@@ -7167,7 +7336,21 @@ function subtractFromTakeoffInstance(instance) {
   renderTakeoffPane();
 }
 
-// Full disarm - Escape, the pane's Stop button, or switching to measure/
+// What every Stop control does (bottom bar, pane row, right-click menu): an
+// in-progress trace that already makes a valid shape is saved, then placement
+// disarms. Escape and "Cancel trace" are the ways to throw a trace away.
+function stopTakeoff() {
+  commitTakeoffDraft();
+  deactivateTakeoff();
+}
+
+function commitTakeoffDraft() {
+  if (!takeoffTool || takeoffTool === 'count' || takeoffTool === 'assembly-box') return;
+  const minPoints = takeoffTool === 'area' ? 3 : 2;
+  if (takeoffPoints.length >= minPoints && takeoffPoints.length > continuingSeedPointCount) finishTakeoffInstance();
+}
+
+// Full disarm - Escape, Stop (via stopTakeoff), or switching to measure/
 // markup all go through this. Draft points/holes/multi-select drop in one
 // step, no two-tier clear like measure's points-only-vs-tool-off - but the
 // item itself stays selected (see below) rather than vanishing, so Stop
@@ -7198,14 +7381,42 @@ function deactivateTakeoff() {
   renderTakeoffPane();
 }
 
-async function submitTakeoffInstance(itemId, points, quantity, perimeter, holes) {
+// Runs `work` as part of an undo step: the caller's, or one of its own.
+async function inUndoStep(step, work) {
+  const own = step ? null : takeoffHistory.begin();
   try {
-    const { instance } = await api('POST', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances`, {
-      item_id: itemId,
-      geometry: holes && holes.length ? { points, holes } : { points },
-      quantity,
-      perimeter: perimeter ?? null,
-    });
+    return await work(step || own);
+  } finally {
+    if (own) own.done();
+  }
+}
+
+// Every new instance goes through here so Undo knows about it.
+async function postTakeoffInstance(step, body) {
+  const { instance } = await api('POST', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances`, body);
+  step.add({ kind: 'create', id: instance.id, itemId: instance.item_id });
+  return instance;
+}
+
+// Waits for every request even when one fails, so the ones that did save are
+// all in the undo step.
+async function allSaved(promises) {
+  const results = await Promise.allSettled(promises);
+  const failed = results.find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  return results.map((r) => r.value);
+}
+
+async function submitTakeoffInstance(itemId, points, quantity, perimeter, holes, step) {
+  try {
+    const instance = await inUndoStep(step, (s) =>
+      postTakeoffInstance(s, {
+        item_id: itemId,
+        geometry: holes && holes.length ? { points, holes } : { points },
+        quantity,
+        perimeter: perimeter ?? null,
+      })
+    );
     lastPlacedInstanceId = instance.id;
     await Promise.all([loadSheetTakeoffInstances(), loadTakeoffItems()]);
     renderTakeoffPane();
@@ -7220,19 +7431,21 @@ async function submitTakeoffInstance(itemId, points, quantity, perimeter, holes)
 // undo only reaches the last of the batch (lastPlacedInstanceId is single-
 // valued) - a known, minor limitation, not worth an array of "last placed"
 // ids just for this one edge case.
-async function submitTakeoffInstances(itemIds, points, quantity, perimeter, holes) {
+async function submitTakeoffInstances(itemIds, points, quantity, perimeter, holes, step) {
   try {
-    const results = await Promise.all(
-      itemIds.map((itemId) =>
-        api('POST', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances`, {
-          item_id: itemId,
-          geometry: holes && holes.length ? { points, holes } : { points },
-          quantity,
-          perimeter: perimeter ?? null,
-        })
+    const instances = await inUndoStep(step, (s) =>
+      allSaved(
+        itemIds.map((itemId) =>
+          postTakeoffInstance(s, {
+            item_id: itemId,
+            geometry: holes && holes.length ? { points, holes } : { points },
+            quantity,
+            perimeter: perimeter ?? null,
+          })
+        )
       )
     );
-    lastPlacedInstanceId = results[results.length - 1].instance.id;
+    lastPlacedInstanceId = instances[instances.length - 1].id;
     await Promise.all([loadSheetTakeoffInstances(), loadTakeoffItems()]);
     renderTakeoffPane();
     showToast(`Placed on ${itemIds.length} items.`, 'success');
@@ -7244,10 +7457,17 @@ async function submitTakeoffInstances(itemIds, points, quantity, perimeter, hole
 // Shared by the point/segment editor (applyTakeoffEditGeometry) and
 // "Continue Item" finishing an extended draft - both update an existing
 // instance's geometry+quantity rather than creating a new row.
-async function patchTakeoffInstance(id, points, quantity, holes, perimeter) {
+// The only way an instance is changed in place, so Undo knows about it.
+async function patchWithUndo(step, id, body) {
+  const { instance, previous } = await api('PATCH', `/api/take-off-instances/${id}`, body);
+  const { geometry, quantity, perimeter, item_id } = instance;
+  step.add({ kind: 'update', id, before: previous, after: { geometry, quantity, perimeter, item_id } });
+}
+
+async function patchTakeoffInstance(id, points, quantity, holes, perimeter, step) {
   try {
     const geometry = holes && holes.length ? { points, holes } : { points };
-    await api('PATCH', `/api/take-off-instances/${id}`, { geometry, quantity, perimeter: perimeter ?? null });
+    await inUndoStep(step, (s) => patchWithUndo(s, id, { geometry, quantity, perimeter: perimeter ?? null }));
     await Promise.all([loadSheetTakeoffInstances(), loadTakeoffItems()]);
     return true;
   } catch (err) {
@@ -7357,14 +7577,18 @@ function finishTakeoffInstance() {
   if (subtractingIntoInstanceId) {
     const id = subtractingIntoInstanceId;
     const target = sheetTakeoffInstances.find((i) => i.id === id);
+    const step = takeoffHistory.begin();
+    const saves = [];
     if (target) {
       const holes = [...(target.geometry.holes || []), points];
       const quantity = netAreaFeet(target.geometry.points, holes);
       // The outer boundary is untouched by subtracting a hole, so its
       // perimeter doesn't change - carry the existing value through as-is.
-      patchTakeoffInstance(id, target.geometry.points, quantity, holes, target.perimeter).then((ok) => {
-        if (ok) renderTakeoffPane();
-      });
+      saves.push(
+        patchTakeoffInstance(id, target.geometry.points, quantity, holes, target.perimeter, step).then((ok) => {
+          if (ok) renderTakeoffPane();
+        })
+      );
     }
     // Shift-selected extra items (see toggleMultiSelectExtraItem) don't get
     // a hole - subtraction only makes sense against the one target instance -
@@ -7372,7 +7596,9 @@ function finishTakeoffInstance() {
     // instead, so "carve this opening out of A" and "count this same opening
     // as new area for B" happen from a single trace.
     if (multiSelectExtraItemIds.size > 0) {
-      submitTakeoffInstances([...multiSelectExtraItemIds], points, polygonAreaFeet(points), polygonPerimeterFeet(points));
+      saves.push(
+        submitTakeoffInstances([...multiSelectExtraItemIds], points, polygonAreaFeet(points), polygonPerimeterFeet(points), undefined, step)
+      );
     }
     // Shift-selected extra assemblies (see toggleMultiSelectExtraAssembly) -
     // the same box gets submitted as a full assembly placement (all its
@@ -7387,9 +7613,10 @@ function finishTakeoffInstance() {
       const box = { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
       for (const assemblyId of multiSelectExtraAssemblyIds) {
         const assembly = takeoffAssemblies.find((a) => a.id === assemblyId);
-        if (assembly) submitAssemblyInstances(assembly, box);
+        if (assembly) saves.push(submitAssemblyInstances(assembly, box, step));
       }
     }
+    Promise.allSettled(saves).then(() => step.done());
     return;
   }
 
@@ -7465,7 +7692,7 @@ function setupTakeoffInteraction() {
       }
       if (arcThroughPoint) {
         const start = takeoffPoints[takeoffPoints.length - 1];
-        takeoffPoints.push(...arcPointsThrough(start, arcThroughPoint, pt));
+        pushDraftPoints(...arcPointsThrough(start, arcThroughPoint, pt));
         arcThroughPoint = null;
         redrawTakeoff();
         // A curved "linear" take-off is still just a start and an end -
@@ -7502,7 +7729,7 @@ function setupTakeoffInteraction() {
       // since a box has no clear meaning when extending an existing shape.
       if (takeoffPlacementMode === 'box' && takeoffTool === 'area' && !continuingInstanceId) {
         if (takeoffPoints.length === 0) {
-          takeoffPoints.push(pt);
+          pushDraftPoints(pt);
           redrawTakeoff();
           return;
         }
@@ -7517,7 +7744,7 @@ function setupTakeoffInteraction() {
       // accumulating until the general close-to-last-point/Enter finish
       // below fires.
       if (takeoffTool === 'linear' && !continuingInstanceId) {
-        takeoffPoints.push(pt);
+        pushDraftPoints(pt);
         redrawTakeoff();
         if (takeoffPoints.length === 2) finishTakeoffInstance();
         return;
@@ -7546,7 +7773,7 @@ function setupTakeoffInteraction() {
         }
       }
       takeoffLastPointClickTime = Date.now();
-      takeoffPoints.push(pt);
+      pushDraftPoints(pt);
       redrawTakeoff();
     },
     true
@@ -7994,6 +8221,14 @@ function armNewlyCreatedTakeoffItem(item, type) {
   if (!item) return; // cancelled - nothing armed
   if (freezeArmed) disarmFreezePane();
   takeoffItems.push({ ...item, total_quantity: 0, instance_count: 0 });
+  if (activeTakeoffItemId || activeAssemblyId) {
+    // Pinned so it stays listed even if the answer is Cancel.
+    sheetPinnedItemIds.add(item.id);
+    savePinnedTakeoffItemIds();
+    renderTakeoffPane();
+    requestActivateItem(takeoffItems[takeoffItems.length - 1]);
+    return;
+  }
   takeoffTool = type;
   activeTakeoffItemId = item.id;
   multiSelectExtraItemIds = new Set();
@@ -8060,7 +8295,7 @@ async function openExistingItemPickerModal() {
   function selectExistingItem(item) {
     closeModal();
     if (item.project_id === Number(projectId)) {
-      activateTakeoffItem(item);
+      requestActivateItem(item);
       return;
     }
     const borrow = () =>
@@ -8197,7 +8432,7 @@ function openAlreadyBorrowedModal(original, copies, onCreateAnother) {
   document.querySelectorAll('.takeoff-template-picker-row[data-id]').forEach((row) => {
     row.addEventListener('click', () => {
       closeModal();
-      activateTakeoffItem(copies.find((c) => c.id === Number(row.dataset.id)));
+      requestActivateItem(copies.find((c) => c.id === Number(row.dataset.id)));
     });
   });
 }
@@ -8340,7 +8575,7 @@ function openAssemblyPickerModal() {
     row.addEventListener('click', () => {
       const assembly = takeoffAssemblies.find((a) => a.id === Number(row.dataset.id));
       closeModal();
-      activateAssembly(assembly);
+      requestActivateAssembly(assembly);
     });
   });
 }
@@ -8601,7 +8836,10 @@ function formatTakeoffQuantity(item, rawValue) {
 
 async function deleteTakeoffInstance(id) {
   try {
-    await api('DELETE', `/api/take-off-instances/${id}`);
+    await inUndoStep(null, async (step) => {
+      const { item_id } = await api('DELETE', `/api/take-off-instances/${id}`);
+      step.add({ kind: 'delete', id, itemId: item_id });
+    });
     await Promise.all([loadSheetTakeoffInstances(), loadTakeoffItems()]);
     renderTakeoffPane();
   } catch (err) {
@@ -8618,8 +8856,11 @@ async function removeTakeoffItemFromSheet(item) {
   });
   if (!ok) return;
   try {
-    await api('DELETE', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances?item_id=${item.id}`);
-    if (item.id === activeTakeoffItemId) deactivateTakeoff();
+    const { ids } = await api('DELETE', `/api/projects/${projectId}/sheets/${sheetId}/take-off-instances?item_id=${item.id}`);
+    const step = takeoffHistory.begin();
+    for (const id of ids) step.add({ kind: 'delete', id, itemId: item.id });
+    step.done();
+    dropRunningTakeoffItem(item.id);
     // Otherwise a pinned item (see sheetPinnedItemIds) would immediately
     // reappear despite "Remove from this sheet" - being armed pins it, but
     // explicitly removing it is a clearer signal than just backing out.
@@ -8634,7 +8875,8 @@ async function removeTakeoffItemFromSheet(item) {
 async function performDeleteTakeoffItem(item) {
   try {
     await api('DELETE', `/api/projects/${projectId}/take-off-items/${item.id}`);
-    if (item.id === activeTakeoffItemId) deactivateTakeoff();
+    dropRunningTakeoffItem(item.id);
+    takeoffHistory.purgeItem(item.id);
     takeoffItems = takeoffItems.filter((i) => i.id !== item.id);
     await loadSheetTakeoffInstances();
     renderTakeoffPane();
@@ -8655,6 +8897,7 @@ async function deleteTakeoffItemFromProject(item) {
 }
 
 function renderTakeoffPane() {
+  renderTakeoffAssembliesList();
   // Committed geometry must stop being clickable (edit-enabled) the instant
   // a placement tool arms, not just whenever instance data next reloads -
   // renderTakeoffPane() already runs on every arm/disarm/resume transition,
@@ -8675,7 +8918,6 @@ function renderTakeoffPane() {
 
   takeoffDoc().querySelectorAll('#takeoff-tool-grid .tool-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === takeoffTool);
-    b.disabled = (!!activeTakeoffItemId || !!activeAssemblyId) && b.dataset.tool !== takeoffTool;
   });
 
   // The action bar tracks activeTakeoffItemId/selectedTakeoffItemId (or the
@@ -8719,8 +8961,9 @@ function renderTakeoffPane() {
   // instances placed - see sheetPinnedItemIds above. An empty item created
   // (or pulled in via From Existing) specifically to be part of a later
   // multi-select take-off shouldn't disappear the moment you back out of it.
-  if (activeTakeoffItemId && !sheetPinnedItemIds.has(activeTakeoffItemId)) {
-    sheetPinnedItemIds.add(activeTakeoffItemId);
+  for (const id of activeTakeoffItemId ? [activeTakeoffItemId, ...multiSelectExtraItemIds] : []) {
+    if (sheetPinnedItemIds.has(id)) continue;
+    sheetPinnedItemIds.add(id);
     savePinnedTakeoffItemIds();
   }
 
@@ -8752,7 +8995,10 @@ function renderTakeoffPane() {
   hideAllBtn.style.display = onThisSheet.length ? '' : 'none';
   const allHidden = onThisSheet.length > 0 && onThisSheet.every((i) => hiddenTakeoffItemIds.has(i.id));
   hideAllBtn.textContent = allHidden ? 'Unhide all' : 'Hide all';
-  const visibleItems = takeoffSearchTerm ? onThisSheet.filter((i) => i.name.toLowerCase().includes(takeoffSearchTerm)) : onThisSheet;
+  // Active items stay listed through a search - nothing runs out of sight.
+  const visibleItems = takeoffSearchTerm
+    ? onThisSheet.filter((i) => isTakeoffItemRunning(i.id) || i.name.toLowerCase().includes(takeoffSearchTerm))
+    : onThisSheet;
   if (visibleItems.length === 0) {
     list.innerHTML = takeoffSearchTerm
       ? '<p class="muted">No take-off items match your search.</p>'
@@ -8779,6 +9025,7 @@ function renderTakeoffPane() {
     row.className =
       'takeoff-item-row' +
       (isArmed || isSelected || isEditing || isMultiSelected || isAssemblyLinked ? ' active' : '') +
+      (isArmed || isMultiSelected ? ' running' : '') +
       (isHidden ? ' takeoff-hidden-item' : '');
     // Committed total as of this render, stashed on the row so the live
     // placement loop (see updateLiveTakeoffItemTotals) can overlay an
@@ -8793,11 +9040,7 @@ function renderTakeoffPane() {
         <span class="takeoff-item-name">${escapeHtml(item.name)}</span>
         <span class="takeoff-item-total muted">${formatTakeoffQuantity(item, sheetTotal)}</span>
       </span>
-      ${
-        (isSelected || isEditing) && !isArmed
-          ? '<button type="button" class="icon-btn takeoff-row-activate-btn" data-action="activate" title="Activate">&#9654;</button>'
-          : ''
-      }
+      ${takeoffRowRunButton(isArmed || isMultiSelected)}
       <button type="button" class="icon-btn takeoff-row-hide-btn" data-action="hide" title="${isHidden ? 'Unhide on this drawing' : 'Hide on this drawing'}">${isHidden ? EYE_OFF_SVG : '&#128065;'}</button>`;
     // A plain click behaves like clicking this item's shape on the drawing
     // itself: if it's already placed on this sheet, it enters the same
@@ -8817,15 +9060,15 @@ function renderTakeoffPane() {
       else selectTakeoffItemRow(item);
     });
     row.addEventListener('dblclick', () => {
-      activateTakeoffItem(item);
+      requestActivateItem(item);
     });
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       showTakeoffItemContextMenu(e.clientX, e.clientY, item);
     });
-    row.querySelector('[data-action="activate"]')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      activateTakeoffItem(item);
+    wireTakeoffRowRunButton(row, () => {
+      if (isTakeoffItemRunning(item.id)) stopRunningTakeoffItem(item.id);
+      else requestActivateItem(item);
     });
     row.querySelector('[data-action="hide"]').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -8833,6 +9076,22 @@ function renderTakeoffPane() {
     });
     list.appendChild(row);
   }
+}
+
+// The play button on a pane row, which turns into Stop while active.
+function takeoffRowRunButton(running) {
+  return running
+    ? '<button type="button" class="icon-btn takeoff-row-stop-btn" data-action="run" title="Stop">&#9632;</button>'
+    : '<button type="button" class="icon-btn takeoff-row-activate-btn" data-action="run" title="Activate">&#9654;</button>';
+}
+
+function wireTakeoffRowRunButton(row, onPress) {
+  const btn = row.querySelector('[data-action="run"]');
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onPress();
+  });
+  btn.addEventListener('dblclick', (e) => e.stopPropagation());
 }
 
 // ---------- Item-actions group, inside the shared #takeoff-toolbar ----------
@@ -8863,7 +9122,7 @@ function showTakeoffItemActionsBar(item, isArmed) {
       ? ` + ${multiSelectExtraAssemblyIds.size} assembl${multiSelectExtraAssemblyIds.size === 1 ? 'y' : 'ies'} paired`
       : '';
   document.getElementById('takeoff-item-actions-name').textContent = isMulti
-    ? `${multiSelectExtraItemIds.size + 1} ${item.type} items selected${assemblySuffix}`
+    ? `${multiSelectExtraItemIds.size + 1} ${item.type} take-offs active${assemblySuffix}`
     : `${item.name}${assemblySuffix}`;
   const hideBtn = document.getElementById('takeoff-item-actions-hide');
   hideBtn.style.display = isMulti ? 'none' : '';
@@ -8914,21 +9173,17 @@ function setupTakeoffItemActionsBar() {
   document.getElementById('takeoff-item-actions-stop').addEventListener('click', () => {
     // Same button, two meanings depending on state (see showTakeoffItemActionsBar):
     // armed -> Stop disarms placement; selected-only -> Start arms it.
-    if (activeAssemblyId) {
-      deactivateTakeoff();
+    if (activeAssemblyId || activeTakeoffItemId) {
+      stopTakeoff();
       return;
     }
     if (selectedAssemblyId) {
       const assembly = takeoffAssemblies.find((a) => a.id === selectedAssemblyId);
-      if (assembly) activateAssembly(assembly);
-      return;
-    }
-    if (activeTakeoffItemId) {
-      deactivateTakeoff();
+      if (assembly) requestActivateAssembly(assembly);
       return;
     }
     const item = takeoffItems.find((i) => i.id === currentBarItemId());
-    if (item) activateTakeoffItem(item);
+    if (item) requestActivateItem(item);
   });
   document.getElementById('takeoff-item-actions-edit').addEventListener('click', () => {
     const assembly = takeoffAssemblies.find((a) => a.id === (activeAssemblyId || selectedAssemblyId));
@@ -9056,11 +9311,8 @@ function renderTakeoffAssembliesList() {
         <span class="takeoff-item-name">${escapeHtml(assembly.name)}</span>
         <span class="takeoff-item-total muted">${linkedCount}/5 linked</span>
       </span>
-      ${
-        isSelected && !isArmed
-          ? '<button type="button" class="icon-btn takeoff-row-activate-btn" data-action="activate" title="Activate">&#9654;</button>'
-          : ''
-      }`;
+      ${takeoffRowRunButton(isArmed || isMultiSelected)}`;
+    if (isArmed || isMultiSelected) row.classList.add('running');
     row.addEventListener('click', (e) => {
       if (e.shiftKey) {
         toggleMultiSelectExtraAssembly(assembly);
@@ -9068,14 +9320,18 @@ function renderTakeoffAssembliesList() {
       }
       selectAssemblyRow(assembly);
     });
-    row.addEventListener('dblclick', () => activateAssembly(assembly));
+    row.addEventListener('dblclick', () => requestActivateAssembly(assembly));
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       showAssemblyContextMenu(e.clientX, e.clientY, assembly);
     });
-    row.querySelector('[data-action="activate"]')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      activateAssembly(assembly);
+    wireTakeoffRowRunButton(row, () => {
+      if (assembly.id === activeAssemblyId) stopTakeoff();
+      else if (multiSelectExtraAssemblyIds.has(assembly.id)) {
+        multiSelectExtraAssemblyIds.delete(assembly.id);
+        renderTakeoffAssembliesList();
+        renderTakeoffPane();
+      } else requestActivateAssembly(assembly);
     });
     list.appendChild(row);
   }
@@ -9224,6 +9480,178 @@ function restoreTakeoffFromPopout() {
 // new take-off path (scale check, draft clearing, naming modal). Runs in the
 // capture phase so keys typed into the picker never reach the other handlers
 // (plain A = arc, P = freeze pane, etc.).
+// ---------- Undo / redo (take-offs on this drawing) ----------
+const takeoffHistory = createTakeoffHistory({
+  api: (...args) => api(...args),
+  showToast,
+  onChange: () => updateUndoButtons(),
+  onApplied: refreshAfterTakeoffUndo,
+});
+
+async function refreshAfterTakeoffUndo() {
+  const editingId = editingInstance && editingInstance.id;
+  exitTakeoffEditMode();
+  lastPlacedInstanceId = null;
+  await Promise.all([loadSheetTakeoffInstances(), loadTakeoffItems()]);
+  if (subtractingIntoInstanceId && !sheetTakeoffInstances.some((i) => i.id === subtractingIntoInstanceId)) deactivateTakeoff();
+  const stillThere = editingId && !takeoffTool && sheetTakeoffInstances.find((i) => i.id === editingId);
+  if (stillThere) enterTakeoffEditMode(stillThere);
+  renderTakeoffPane();
+}
+
+function updateUndoButtons() {
+  const undoBtn = document.getElementById('takeoff-undo-btn');
+  if (!undoBtn) return;
+  const midTrace = takeoffPoints.length > continuingSeedPointCount || awaitingArcThrough || !!arcThroughPoint;
+  undoBtn.disabled = !midTrace && !takeoffHistory.canUndo();
+  document.getElementById('takeoff-redo-btn').disabled = draftRedo.length === 0 && (midTrace || !takeoffHistory.canRedo());
+}
+
+function undoTakeoff() {
+  if (takeoffTool && undoDraftStep()) return;
+  // "Continue Item" with nothing added yet: let go of the shape before it changes.
+  if (continuingInstanceId) deactivateTakeoff();
+  takeoffHistory.undo();
+}
+
+function redoTakeoff() {
+  if (takeoffTool && redoDraftStep()) return;
+  if (takeoffTool && takeoffPoints.length > continuingSeedPointCount) return;
+  if (continuingInstanceId) deactivateTakeoff();
+  takeoffHistory.redo();
+}
+
+function setupTakeoffUndoKeys() {
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    const redo = key === 'y' || (key === 'z' && e.shiftKey);
+    if (!redo && key !== 'z') return;
+    const el = document.activeElement;
+    if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+    if (document.querySelector('.modal-backdrop')) return;
+    e.preventDefault();
+    if (redo) redoTakeoff();
+    else undoTakeoff();
+  });
+}
+
+// ---------- Topbar tools: undo, redo, find ----------
+const TOPBAR_ICON = (paths) =>
+  `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+
+function setupSheetTopbarTools() {
+  const row = document.querySelector('#topbar .topbar-actions');
+  if (!row) return;
+  const make = (id, title, paths, onClick) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = id;
+    btn.className = 'topbar-tool-btn';
+    btn.title = title;
+    btn.innerHTML = TOPBAR_ICON(paths);
+    btn.addEventListener('click', onClick);
+    return btn;
+  };
+  const buttons = [];
+  if (canTakeoff) {
+    buttons.push(
+      make('takeoff-undo-btn', 'Undo take-off (Ctrl+Z)', '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>', undoTakeoff),
+      make('takeoff-redo-btn', 'Redo take-off (Ctrl+Y)', '<path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>', redoTakeoff)
+    );
+    setupTakeoffUndoKeys();
+  }
+  buttons.push(make('sheet-find-btn', 'Find on this drawing (Ctrl+F)', '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>', openSheetFind));
+  row.prepend(...buttons);
+  updateUndoButtons();
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return;
+    if (document.querySelector('.modal-backdrop')) return;
+    e.preventDefault();
+    if (!overlayActive) sheetFind.open();
+    else openSheetFind();
+  });
+}
+
+// ---------- Right-click on the drawing while a take-off is active ----------
+function setupActiveTakeoffContextMenu() {
+  const wrap = document.getElementById('zoom-wrap');
+  wrap.addEventListener(
+    'contextmenu',
+    (e) => {
+      if (!takeoffTool) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (takeoffDragMoved) return; // that was a right-drag pan
+      showActiveTakeoffMenu(e.clientX, e.clientY);
+    },
+    true
+  );
+}
+
+function showActiveTakeoffMenu(x, y) {
+  hideTakeoffContextMenu();
+  const tracing = takeoffPoints.length > continuingSeedPointCount;
+  const menu = document.createElement('div');
+  menu.id = 'takeoff-context-menu';
+  menu.innerHTML = `
+    <button type="button" data-action="stop">Stop</button>
+    ${tracing ? '<button type="button" data-action="undo">Undo last point</button><button type="button" data-action="cancel">Cancel trace</button>' : ''}`;
+  document.body.appendChild(menu);
+  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+
+  // The click that dismisses the menu must not also place a point.
+  const listeners = new AbortController();
+  const close = () => {
+    listeners.abort();
+    menu.remove();
+  };
+  const swallow = (e) => {
+    if (!menu.isConnected) return listeners.abort(); // something else removed it
+    if (menu.contains(e.target)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (e.type === 'click') close();
+  };
+  const opts = { capture: true, signal: listeners.signal };
+  window.addEventListener('click', swallow, opts);
+  window.addEventListener(
+    'mousedown',
+    (e) => {
+      if (e.button === 0) swallow(e);
+      else if (!menu.contains(e.target)) close(); // right-button: pan, or reopen elsewhere
+    },
+    opts
+  );
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape') return close();
+      e.stopImmediatePropagation(); // Escape closes the menu, not the take-off
+      close();
+    },
+    opts
+  );
+
+  const on = (action, run) =>
+    menu.querySelector(`[data-action="${action}"]`)?.addEventListener('click', () => {
+      close();
+      run();
+    });
+  on('stop', stopTakeoff);
+  on('undo', () => undoDraftStep());
+  on('cancel', () => {
+    // A cancelled "Continue Item" leaves the original shape as it was.
+    if (continuingInstanceId) deactivateTakeoff();
+    else clearTakeoffDraft();
+  });
+}
+
+function openNewTakeoffItem(type) {
+  openTakeoffNamingModal(type, (item) => armNewlyCreatedTakeoffItem(item, type));
+}
+
 function setupTakeoffTypeShortcut(grid, defs) {
   const hotkeys = { l: 'linear', p: 'perimeter', a: 'area', c: 'count' };
   const pick = (tool) => {
@@ -9231,9 +9659,9 @@ function setupTakeoffTypeShortcut(grid, defs) {
     const btn = grid.querySelector(`[data-tool="${tool}"]`);
     if (!btn || btn.disabled) return;
     // The toolbar button toggles off when its own tool is already armed;
-    // disarm first so this always starts a fresh item.
-    if (takeoffTool) deactivateTakeoff();
-    btn.click();
+    // this shortcut always starts a fresh item.
+    if (activeTakeoffItemId || activeAssemblyId) openNewTakeoffItem(tool);
+    else btn.click();
   };
   document.addEventListener(
     'keydown',
@@ -9243,7 +9671,7 @@ function setupTakeoffTypeShortcut(grid, defs) {
         const k = e.key.toLowerCase();
         if (e.key === 'Escape') {
           closeModal();
-        } else if ((k === 'n' || k === 'e') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        } else if ((k === 'n' || k === 'e' || k === 't') && !e.ctrlKey && !e.metaKey && !e.altKey) {
           chooseMode(k);
         } else {
           return;
@@ -9280,9 +9708,10 @@ function setupTakeoffTypeShortcut(grid, defs) {
       const backdrop = openModal(`
         <div id="takeoff-mode-picker">
           <h2>Add take-off item</h2>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
             <button type="button" class="tool-btn" data-mode="n" style="padding:10px;">New <span class="muted">(N)</span></button>
             <button type="button" class="tool-btn" data-mode="e" style="padding:10px;">Existing <span class="muted">(E)</span></button>
+            <button type="button" class="tool-btn" data-mode="t" style="padding:10px;">Template <span class="muted">(T)</span></button>
           </div>
         </div>
       `);
@@ -9295,6 +9724,10 @@ function setupTakeoffTypeShortcut(grid, defs) {
     closeModal();
     if (mode === 'e') {
       openExistingItemPickerModal();
+      return;
+    }
+    if (mode === 't') {
+      openTemplatePickerModal();
       return;
     }
     const labels = { linear: 'Linear', perimeter: 'Perimeter', area: 'Area', count: 'Count' };
@@ -9344,7 +9777,13 @@ async function setupTakeoffTools() {
       // clicking its row in the pane list instead - so name/color are
       // collected up front, before any geometry is placed, not after.
       if (takeoffTool === def.tool && activeTakeoffItemId) {
-        deactivateTakeoff();
+        stopTakeoff();
+        return;
+      }
+      // With something else active, leave it running while the new item is
+      // named - armNewlyCreatedTakeoffItem then asks what to do with it.
+      if (activeTakeoffItemId || activeAssemblyId) {
+        openNewTakeoffItem(def.tool);
         return;
       }
       exitTakeoffEditMode();
@@ -9355,7 +9794,7 @@ async function setupTakeoffTools() {
   continuingSeedPointCount = 0;
       subtractingIntoInstanceId = null;
       if (markupsController) markupsController.forceSelectTool();
-      openTakeoffNamingModal(def.tool, (item) => armNewlyCreatedTakeoffItem(item, def.tool));
+      openNewTakeoffItem(def.tool);
     });
     grid.appendChild(btn);
   }
@@ -9367,6 +9806,7 @@ async function setupTakeoffTools() {
   setupTakeoffEditToolbar();
   setupTakeoffToolbar();
   setupTakeoffItemActionsBar();
+  setupActiveTakeoffContextMenu();
   document.getElementById('takeoff-search').addEventListener('input', (e) => {
     takeoffSearchTerm = e.target.value.trim().toLowerCase();
     renderTakeoffPane();
@@ -9425,6 +9865,9 @@ async function setupTakeoffTools() {
       if (item) {
         takeoffTool = item.type;
         activeTakeoffItemId = item.id;
+        multiSelectExtraItemIds = new Set(
+          (saved.extraIds || []).filter((id) => takeoffItems.some((i) => i.id === id && i.type === item.type))
+        );
       } else {
         localStorage.removeItem(takeoffStorageKey());
       }
@@ -9909,6 +10352,7 @@ async function loadSheetOffline() {
   setupDownloadButton();
   setupEditSheetButton();
   setupCompositeLayoutButton();
+  setupSheetTopbarTools();
   if (currentSheet.is_composite) {
     setupCompositeLayoutInteraction();
     const bringInBtn = document.getElementById('composite-bring-in-btn');

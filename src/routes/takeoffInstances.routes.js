@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { requireTakeoff } = require('../middleware/auth');
+const takeoffTrash = require('../lib/takeoffTrash');
 
 const router = express.Router({ mergeParams: true });
 
@@ -61,10 +62,12 @@ router.delete('/', requireTakeoff, (req, res) => {
     return res.status(403).json({ error: 'Forbidden' });
   }
 
-  const result = db
-    .prepare('DELETE FROM take_off_instances WHERE item_id = ? AND sheet_id = ?')
-    .run(itemId, req.params.sheetId);
-  res.json({ ok: true, deleted: result.changes });
+  const rows = db
+    .prepare('SELECT * FROM take_off_instances WHERE item_id = ? AND sheet_id = ?')
+    .all(itemId, req.params.sheetId);
+  db.prepare('DELETE FROM take_off_instances WHERE item_id = ? AND sheet_id = ?').run(itemId, req.params.sheetId);
+  rows.forEach(takeoffTrash.stash);
+  res.json({ ok: true, deleted: rows.length, ids: rows.map((r) => r.id) });
 });
 
 module.exports = router;

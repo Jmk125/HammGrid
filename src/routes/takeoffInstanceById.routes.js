@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { requireTakeoff } = require('../middleware/auth');
+const takeoffTrash = require('../lib/takeoffTrash');
 
 const router = express.Router();
 
@@ -49,7 +50,16 @@ router.patch('/:id', requireTakeoff, (req, res) => {
     instance.id
   );
   const updated = db.prepare('SELECT * FROM take_off_instances WHERE id = ?').get(instance.id);
-  res.json({ instance: { ...updated, geometry: JSON.parse(updated.geometry) } });
+  res.json({
+    instance: { ...updated, geometry: JSON.parse(updated.geometry) },
+    // What it was just before this change, for the viewer's Undo.
+    previous: {
+      geometry: JSON.parse(instance.geometry),
+      quantity: instance.quantity,
+      perimeter: instance.perimeter,
+      item_id: instance.item_id,
+    },
+  });
 });
 
 router.delete('/:id', requireTakeoff, (req, res) => {
@@ -62,7 +72,25 @@ router.delete('/:id', requireTakeoff, (req, res) => {
   }
 
   db.prepare('DELETE FROM take_off_instances WHERE id = ?').run(instance.id);
-  res.json({ ok: true });
+  takeoffTrash.stash(instance);
+  res.json({ ok: true, item_id: instance.item_id });
+});
+
+// Puts a just-deleted instance back (Undo of a delete, Redo of a placement).
+router.post('/:id/restore', requireTakeoff, (req, res) => {
+  const row = takeoffTrash.peek(req.params.id);
+  if (!row) return res.status(404).json({ error: 'That take-off can no longer be restored' });
+
+  const user = req.session.user;
+  if (row.created_by !== user.id && user.role === 'viewer') {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
+  const item = db.prepare('SELECT id FROM take_off_items WHERE id = ?').get(row.item_id);
+  const sheet = db.prepare('SELECT id FROM sheets WHERE id = ?').get(row.sheet_id);
+  if (!item || !sheet) return res.status(409).json({ error: 'Its item or drawing has since been deleted' });
+
+  takeoffTrash.restore(row.id);
+  res.status(201).json({ instance: { ...row, geometry: JSON.parse(row.geometry) } });
 });
 
 module.exports = router;
