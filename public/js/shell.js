@@ -2,13 +2,30 @@
 // sheet, documents, shares, activity, project-settings). Centralized here
 // instead of duplicated per-page HTML so nav/branding changes happen once.
 
+import { makeDraggable } from '/js/draggable.js';
+
 export function openModal(innerHtml) {
   closeModal();
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `<div class="modal">${innerHtml}</div>`;
+  // Only a press that starts and ends on the backdrop closes - letting go of a
+  // drag or text selection out there doesn't. Once the window has been moved
+  // aside to see behind it, the backdrop clears and no longer closes it, so a
+  // click toward the drawing can't throw away a half-filled form.
+  let pressedBackdrop = false;
+  let moved = false;
+  backdrop.addEventListener('pointerdown', (e) => {
+    pressedBackdrop = e.target === backdrop;
+  });
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) closeModal();
+    if (e.target === backdrop && pressedBackdrop && !moved) closeModal();
+  });
+  makeDraggable(backdrop.firstElementChild, {
+    onMove: () => {
+      moved = true;
+      backdrop.classList.add('modal-moved');
+    },
   });
   document.body.appendChild(backdrop);
   return backdrop;

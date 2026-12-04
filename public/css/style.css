@@ -732,6 +732,46 @@ tr.ignored td { opacity: 0.5; }
   gap: 6px; align-items: center; margin-bottom: 6px;
 }
 .takeoff-property-row input { width: 100%; }
+.takeoff-property-result, .takeoff-property-picks { grid-column: 1 / -1; font-size: 12px; }
+.takeoff-property-result:empty, .takeoff-property-picks:empty { display: none; }
+.takeoff-property-picks { margin-top: 0; }
+.takeoff-property-result.error { color: #dc2626; }
+.takeoff-property-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+/* Advanced open: the window widens and splits into two columns instead of
+   just growing taller, with Cancel/Create always in reach. */
+.modal.modal-advanced-open { width: 820px; }
+.modal-advanced-open .field { max-width: none; }
+.modal-advanced-open .takeoff-advanced-body[id] {
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); column-gap: 20px; align-items: start;
+}
+.modal-advanced-open .takeoff-advanced-body[style*="none"] { display: none !important; }
+.modal-advanced-open .takeoff-advanced-body > .permission-option,
+.modal-advanced-open .takeoff-advanced-body > .error { grid-column: 1 / -1; }
+.modal-advanced-open .modal-actions {
+  position: sticky; bottom: -20px; background: var(--surface); padding: 10px 0; margin-bottom: -10px; z-index: 1;
+}
+@media (max-width: 700px) {
+  .modal-advanced-open .takeoff-advanced-body[id] { grid-template-columns: minmax(0, 1fr); }
+}
+/* Pop-up windows move by their title (draggable.js). */
+.draggable-window > h2 { cursor: move; touch-action: none; user-select: none; }
+.modal-backdrop.modal-moved { background: rgba(15,43,70,0.08); }
+/* "Set a scale" window (scalePrompt.js) - floats over the drawing without
+   blocking it. */
+.scale-prompt {
+  box-sizing: border-box;
+  position: fixed; z-index: 93; width: 260px; display: flex; flex-direction: column;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-top: 3px solid var(--accent);
+  border-radius: 10px; padding: 14px; box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+}
+.scale-prompt h2 { margin: 0 24px 4px 0; font-size: 16px; }
+.scale-prompt p { margin: 0 0 8px; font-size: 12px; line-height: 1.4; }
+.scale-prompt .scale-prompt-close { position: absolute; top: 8px; right: 8px; width: auto; padding: 2px 8px; }
+.scale-prompt-list { overflow-y: auto; min-height: 80px; max-height: 340px; display: flex; flex-direction: column; gap: 4px; }
+.scale-prompt-option { text-align: left; flex-shrink: 0; }
+.scale-prompt-heading { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.scale-prompt-custom { display: flex; gap: 6px; margin-top: 10px; }
+.scale-prompt-custom input { flex: 1; min-width: 0; }
 .takeoff-advanced-add-btn { width: 100%; margin-bottom: 12px; }
 .takeoff-formula-hint { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .takeoff-formula-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

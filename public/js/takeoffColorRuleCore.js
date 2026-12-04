@@ -104,7 +104,7 @@
     if (!rule) return null;
     const wanted = slug(rule.property);
     const match = (properties || []).find((p) => p.name && slug(p.name) === wanted);
-    if (!match || match.value === '' || !Number.isFinite(Number(match.value))) return null;
+    if (!match || match.value === '' || match.value === null || !Number.isFinite(Number(match.value))) return null;
     return colorAt(rule, (Number(match.value) - rule.low) / (rule.high - rule.low));
   }
 
