@@ -3,7 +3,7 @@
 // Templates tab's template modal (see sheet.js/takeoffs.js). Renders into a
 // caller-provided placeholder <div> and returns { getValue, validate } for
 // the caller to pull final state from on submit.
-import { evaluateFormula, slugifyPropertyName, RESERVED_VARIABLE_NAME, resolveTakeoffName } from '/js/takeoffFormula.js';
+import { evaluateFormula, normalizeFormula, slugifyPropertyName, resolveProperties, RESERVED_VARIABLE_NAME, resolveTakeoffName } from '/js/takeoffFormula.js';
 
 // Live "Preview: 2 x 2.5 Footing" hint below a Name field that contains
 // "[Property]" placeholders - purely informational, doesn't touch the input
@@ -65,7 +65,8 @@ function escapeHtml(str) {
 }
 
 export function setupAdvancedFields(containerEl, initial = {}) {
-  const initialProperties = (initial.properties || []).map((p) => ({ name: p.name || '', value: p.value ?? '' }));
+  // What each value box shows: the formula if it has one, else the number.
+  const initialProperties = (initial.properties || []).map((p) => ({ name: p.name || '', value: p.expr || (p.value ?? '') }));
   let expanded = initial.expanded !== undefined ? initial.expanded : initialProperties.length > 0 || !!initial.formula;
   // Folder UI is opt-in - only the sheet-view/takeoffs.html item modals pass
   // `folders` (project-scoped organization); the global Templates modal
@@ -77,8 +78,6 @@ export function setupAdvancedFields(containerEl, initial = {}) {
   const NEW_FOLDER_VALUE = '__new__';
 
   containerEl.innerHTML = `
-    <button type="button" class="takeoff-advanced-toggle" id="ta-toggle">${expanded ? '▾' : '▸'} Advanced</button>
-    <div class="takeoff-advanced-body" id="ta-body" style="display:${expanded ? '' : 'none'};">
       ${
         hasFolders
           ? `<div class="field">
@@ -93,11 +92,14 @@ export function setupAdvancedFields(containerEl, initial = {}) {
              </div>`
           : ''
       }
-      <div class="field">
+    <button type="button" class="takeoff-advanced-toggle" id="ta-toggle">${expanded ? '▾' : '▸'} Advanced</button>
+    <div class="takeoff-advanced-body" id="ta-body" style="display:${expanded ? '' : 'none'};">
+      <div class="field ta-properties">
         <label>Properties</label>
         <div id="ta-property-rows"></div>
         <button type="button" class="takeoff-advanced-add-btn" id="ta-add-property">+ Add property</button>
       </div>
+      <div class="ta-output">
       <div class="field">
         <label>Output formula</label>
         <input type="text" id="ta-formula" placeholder="e.g. takeoff * Wall_Height" autocomplete="off">
@@ -107,6 +109,7 @@ export function setupAdvancedFields(containerEl, initial = {}) {
       <div class="field">
         <label>Output label</label>
         <input type="text" id="ta-output-label" placeholder="e.g. SF, CY, EA" autocomplete="off">
+      </div>
       </div>
       <p class="error" id="ta-error" style="display:none;"></p>
     </div>
@@ -195,11 +198,15 @@ export function setupAdvancedFields(containerEl, initial = {}) {
     });
   }
 
-  toggleBtn.addEventListener('click', () => {
-    expanded = !expanded;
+  function setExpanded(next) {
+    expanded = next;
     body.style.display = expanded ? '' : 'none';
     toggleBtn.textContent = `${expanded ? '▾' : '▸'} Advanced`;
-  });
+    const modal = containerEl.closest('.modal');
+    if (modal) modal.classList.toggle('modal-advanced-open', expanded);
+  }
+  setExpanded(expanded);
+  toggleBtn.addEventListener('click', () => setExpanded(!expanded));
 
   function currentVariableNames() {
     const names = [RESERVED_VARIABLE_NAME];
@@ -217,6 +224,7 @@ export function setupAdvancedFields(containerEl, initial = {}) {
     const caret = start + text.length;
     formulaInput.focus();
     formulaInput.setSelectionRange(caret, caret);
+    formulaInput.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   function refreshChipsAndHint() {
@@ -231,6 +239,54 @@ export function setupAdvancedFields(containerEl, initial = {}) {
       chip.addEventListener('click', () => insertAtCursor(name));
       chipsEl.appendChild(chip);
     }
+    refreshCalculated();
+  }
+
+  // The line under each property: what its formula comes to (or what's wrong
+  // with it), and while it's being typed, the other values it can use.
+  function refreshCalculated() {
+    const rows = [...rowsEl.querySelectorAll('.takeoff-property-row')];
+    const raw = rows.map(readRow);
+    const results = resolveProperties(raw.map(toProperty));
+    rows.forEach((row, i) => {
+      const note = row.querySelector('.takeoff-property-result');
+      const r = results[i];
+      let text = '';
+      let bad = false;
+      if (raw[i].value.trim() !== '' && toProperty(raw[i]).expr) {
+        if (r.error) {
+          text = r.error;
+          bad = true;
+        } else if (r.dynamic) text = 'Calculated from the take-off quantity';
+        else text = `= ${r.value.toLocaleString(undefined, { maximumFractionDigits: 4 })}`;
+      }
+      note.textContent = text;
+      note.classList.toggle('error', bad);
+
+      const picks = row.querySelector('.takeoff-property-picks');
+      picks.innerHTML = '';
+      if (!row.classList.contains('editing-value')) return;
+      const own = slugifyPropertyName(raw[i].name);
+      const names = [
+        ...raw.filter((p, j) => j !== i && p.name && slugifyPropertyName(p.name) !== own).map((p) => slugifyPropertyName(p.name)),
+        RESERVED_VARIABLE_NAME,
+      ];
+      const valueInput = row.querySelector('.takeoff-property-value');
+      for (const name of names) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'takeoff-formula-chip';
+        chip.textContent = name;
+        // Keeps the value box focused (and its caret where it was).
+        chip.addEventListener('mousedown', (e) => e.preventDefault());
+        chip.addEventListener('click', () => {
+          valueInput.setRangeText(name, valueInput.selectionStart, valueInput.selectionEnd, 'end');
+          valueInput.focus();
+          valueInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        picks.appendChild(chip);
+      }
+    });
   }
 
   function addPropertyRow(name = '', value = '') {
@@ -238,14 +294,25 @@ export function setupAdvancedFields(containerEl, initial = {}) {
     row.className = 'takeoff-property-row';
     row.innerHTML = `
       <input type="text" class="takeoff-property-name" placeholder="Property name (e.g. Wall Height)" autocomplete="off">
-      <input type="number" class="takeoff-property-value" placeholder="Value" step="any">
+      <input type="text" class="takeoff-property-value" placeholder="Value or formula" autocomplete="off" spellcheck="false">
       <button type="button" class="icon-btn takeoff-property-remove" title="Remove property">&#128465;</button>
+      <div class="takeoff-property-result muted"></div>
+      <div class="takeoff-property-picks takeoff-formula-chips"></div>
     `;
     const nameInput = row.querySelector('.takeoff-property-name');
     const valueInput = row.querySelector('.takeoff-property-value');
     nameInput.value = name;
     valueInput.value = value;
     nameInput.addEventListener('input', refreshChipsAndHint);
+    valueInput.addEventListener('input', refreshCalculated);
+    valueInput.addEventListener('focus', () => {
+      row.classList.add('editing-value');
+      refreshCalculated();
+    });
+    valueInput.addEventListener('blur', () => {
+      row.classList.remove('editing-value');
+      refreshCalculated();
+    });
     row.querySelector('.takeoff-property-remove').addEventListener('click', () => {
       row.remove();
       refreshChipsAndHint();
@@ -260,18 +327,34 @@ export function setupAdvancedFields(containerEl, initial = {}) {
   });
   refreshChipsAndHint();
 
+  function readRow(row) {
+    return {
+      name: row.querySelector('.takeoff-property-name').value.trim(),
+      value: row.querySelector('.takeoff-property-value').value,
+    };
+  }
+
+  // A plain number is stored as one; anything else is a formula (a leading "="
+  // is allowed out of habit). An empty box counts as 0.
+  function toProperty({ name, value }) {
+    const text = value.trim().replace(/^=\s*/, '');
+    const number = Number(text);
+    return Number.isFinite(number) ? { name, value: number } : { name, value: null, expr: text };
+  }
+
   function readRawProperties() {
-    return [...rowsEl.querySelectorAll('.takeoff-property-row')]
-      .map((row) => ({
-        name: row.querySelector('.takeoff-property-name').value.trim(),
-        value: row.querySelector('.takeoff-property-value').value,
-      }))
-      .filter((p) => p.name || p.value !== '');
+    return [...rowsEl.querySelectorAll('.takeoff-property-row')].map(readRow).filter((p) => p.name || p.value !== '');
+  }
+
+  function readProperties() {
+    const properties = readRawProperties().map(toProperty);
+    const results = resolveProperties(properties);
+    return properties.map((p, i) => (p.expr ? { ...p, value: results[i].value } : p));
   }
 
   function getValue() {
     return {
-      properties: readRawProperties().map((p) => ({ name: p.name, value: Number(p.value) || 0 })),
+      properties: readProperties(),
       formula: formulaInput.value.trim(),
       outputLabel: outputLabelInput.value.trim(),
       folderId: hasFolders ? (folderSelect.value ? Number(folderSelect.value) : null) : undefined,
@@ -281,18 +364,13 @@ export function setupAdvancedFields(containerEl, initial = {}) {
   function showError(message) {
     errorEl.textContent = message;
     errorEl.style.display = message ? 'block' : 'none';
-    if (message && !expanded) {
-      expanded = true;
-      body.style.display = '';
-      toggleBtn.textContent = '▾ Advanced';
-    }
+    if (message && !expanded) setExpanded(true);
   }
 
   function validate() {
     const { properties: props, formula } = getValue();
     for (const p of props) {
       if (!p.name) return fail('Every property needs a name.');
-      if (!Number.isFinite(p.value)) return fail(`"${p.name}" needs a numeric value.`);
     }
     const slugs = props.map((p) => slugifyPropertyName(p.name));
     if (slugs.some((s) => s === RESERVED_VARIABLE_NAME)) {
@@ -300,12 +378,15 @@ export function setupAdvancedFields(containerEl, initial = {}) {
     }
     const dupe = slugs.find((s, i) => slugs.indexOf(s) !== i);
     if (dupe) return fail(`Property names must be unique ("${dupe}" is used more than once).`);
+    const broken = resolveProperties(props).findIndex((r) => r.error);
+    if (broken >= 0) return fail(`"${props[broken].name}": ${resolveProperties(props)[broken].error}`);
     if (formula) {
+      // A sample quantity of 1, just to prove the formula can be worked out.
       const variables = { [RESERVED_VARIABLE_NAME]: 1 };
-      props.forEach((p, i) => {
-        variables[slugs[i]] = p.value;
+      resolveProperties(props, 1).forEach((r) => {
+        variables[r.slug] = r.value ?? 1;
       });
-      const result = evaluateFormula(formula, variables);
+      const result = evaluateFormula(normalizeFormula(formula, props), variables);
       if (!result.ok) return fail(`Formula error: ${result.error}`);
     }
     showError('');

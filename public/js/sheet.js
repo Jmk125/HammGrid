@@ -21,6 +21,7 @@ import { setupZoomPan as setupSharedZoomPan } from '/js/zoomPan.js';
 import { setupAdvancedFields, wireNamePreview } from '/js/takeoffAdvancedFields.js';
 import { bindRuleColor, parseColorRule, templateSwatchStyle } from '/js/takeoffColorRuleUI.js';
 import { getDefaultTakeoffFolderId, setDefaultTakeoffFolderId } from '/js/takeoffDefaultFolder.js';
+import { createScalePrompt, recentScales, rememberScale } from '/js/scalePrompt.js';
 import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from '/js/takeoffFormula.js';
 import { openFragmentPicker } from '/js/fragmentPicker.js';
 import { resolvePaneOrder } from '/js/paneOrder.js';
@@ -2849,6 +2850,17 @@ let measurePoints = [];
 let measureAwaitingArc = false; // armed by "A" - next click sets measureArcThrough
 let measureArcThrough = null; // set once - next click is the arc's endpoint
 let scaleFeetPerInch = null;
+// Asks for a scale without blocking the drawing - see scalePrompt.js.
+const scalePrompt = createScalePrompt({
+  scales: STANDARD_SCALES,
+  labelFor: (feetPerInch) => scaleLabelFor(feetPerInch),
+  onPick: (feetPerInch) => {
+    scaleFeetPerInch = feetPerInch;
+    // Nothing else may be holding the pointer while a take-off starts.
+    if (markupsController) markupsController.forceSelectTool();
+    return saveSheetScale();
+  },
+});
 let scaleZones = []; // this sheet's scale zones - {id, label, scale_feet_per_inch, x, y, width, height}
 // Armed while a zone's box is mid-draw (2-click opposite-corners, same
 // interaction as take-off box mode) - { zoneId, label, scaleFeetPerInch, firstCorner }.
@@ -4748,7 +4760,7 @@ function setupMeasureTools() {
     btn.addEventListener('click', () => {
       if (overlayActive) return;
       if (!scaleFeetPerInch) {
-        showToast('Set a scale first.', 'error');
+        scalePrompt.open(() => btn.click());
         return;
       }
       const turningOn = measureTool !== def.tool;
@@ -6834,7 +6846,7 @@ function persistActiveTakeoff() {
 // click and the right-click context menu's "Activate Item".
 function activateTakeoffItem(item) {
   if (!scaleFeetPerInch) {
-    showToast('Set a scale first.', 'error');
+    scalePrompt.open(() => activateTakeoffItem(item));
     return;
   }
   // A plain click on the already-active item is still meaningful when a
@@ -6875,7 +6887,7 @@ function selectTakeoffItemRow(item) {
 // clear markup tool) since an assembly isn't a single-type placement tool.
 function activateAssembly(assembly) {
   if (!scaleFeetPerInch) {
-    showToast('Set a scale first.', 'error');
+    scalePrompt.open(() => activateAssembly(assembly));
     return;
   }
   const hasAnyLink = ['area', 'top', 'bottom', 'left', 'right'].some((k) => assembly[`${k}_item_id`]);
@@ -7130,7 +7142,7 @@ function askAlreadyActive({ switchLabel, addLabel, note }) {
 // take-off never starts without saying what happens to the first.
 async function requestActivateItem(item) {
   if (!scaleFeetPerInch) {
-    showToast('Set a scale first.', 'error');
+    scalePrompt.open(() => requestActivateItem(item));
     return;
   }
   if ((!activeTakeoffItemId && !activeAssemblyId) || isTakeoffItemRunning(item.id)) {
@@ -7153,7 +7165,7 @@ async function requestActivateItem(item) {
 
 async function requestActivateAssembly(assembly) {
   if (!scaleFeetPerInch) {
-    showToast('Set a scale first.', 'error');
+    scalePrompt.open(() => requestActivateAssembly(assembly));
     return;
   }
   if (assembly.id === activeAssemblyId) return;
@@ -7287,7 +7299,7 @@ function toggleMultiSelectExtraAssembly(assembly) {
 // finishTakeoffInstance) PATCHes this instance instead of creating a new one.
 function continueTakeoffInstance(instance) {
   if (!scaleFeetPerInch) {
-    showToast('Set a scale first.', 'error');
+    scalePrompt.open(() => continueTakeoffInstance(instance));
     return;
   }
   exitTakeoffEditMode();
@@ -9702,9 +9714,15 @@ function setupTakeoffTypeShortcut(grid, defs) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (!scaleFeetPerInch) {
-        showToast('Set a scale first.', 'error');
+        scalePrompt.open(openModePicker);
         return;
       }
+      openModePicker();
+    },
+    true
+  );
+
+  function openModePicker() {
       const backdrop = openModal(`
         <div id="takeoff-mode-picker">
           <h2>Add take-off item</h2>
@@ -9716,9 +9734,7 @@ function setupTakeoffTypeShortcut(grid, defs) {
         </div>
       `);
       backdrop.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => chooseMode(b.dataset.mode)));
-    },
-    true
-  );
+  }
 
   function chooseMode(mode) {
     closeModal();
@@ -9769,7 +9785,7 @@ async function setupTakeoffTools() {
     btn.addEventListener('click', () => {
       if (btn.disabled) return;
       if (!scaleFeetPerInch) {
-        showToast('Set a scale first.', 'error');
+        scalePrompt.open(() => btn.click());
         return;
       }
       // Clicking the already-armed tool turns it off. Otherwise this always
@@ -9814,21 +9830,21 @@ async function setupTakeoffTools() {
   document.getElementById('takeoff-hide-all-btn').addEventListener('click', toggleHideAllTakeoffs);
   document.getElementById('takeoff-from-template-btn').addEventListener('click', () => {
     if (!scaleFeetPerInch) {
-      showToast('Set a scale first.', 'error');
+      scalePrompt.open(openTemplatePickerModal);
       return;
     }
     openTemplatePickerModal();
   });
   document.getElementById('takeoff-from-existing-btn').addEventListener('click', () => {
     if (!scaleFeetPerInch) {
-      showToast('Set a scale first.', 'error');
+      scalePrompt.open(openExistingItemPickerModal);
       return;
     }
     openExistingItemPickerModal();
   });
   document.getElementById('takeoff-from-assembly-btn').addEventListener('click', () => {
     if (!scaleFeetPerInch) {
-      showToast('Set a scale first.', 'error');
+      scalePrompt.open(openAssemblyPickerModal);
       return;
     }
     openAssemblyPickerModal();
@@ -9863,11 +9879,23 @@ async function setupTakeoffTools() {
     if (saved && saved.itemId) {
       const item = takeoffItems.find((i) => i.id === saved.itemId);
       if (item) {
-        takeoffTool = item.type;
-        activeTakeoffItemId = item.id;
-        multiSelectExtraItemIds = new Set(
-          (saved.extraIds || []).filter((id) => takeoffItems.some((i) => i.id === id && i.type === item.type))
-        );
+        const arm = () => {
+          takeoffTool = item.type;
+          activeTakeoffItemId = item.id;
+          multiSelectExtraItemIds = new Set(
+            (saved.extraIds || []).filter((id) => takeoffItems.some((i) => i.id === id && i.type === item.type))
+          );
+        };
+        if (scaleFeetPerInch) arm();
+        else {
+          scalePrompt.open(() => {
+            if (markupsController) markupsController.forceSelectTool();
+            arm();
+            persistActiveTakeoff();
+            updateTakeoffToolbar();
+            renderTakeoffPane();
+          });
+        }
       } else {
         localStorage.removeItem(takeoffStorageKey());
       }
@@ -9993,6 +10021,7 @@ function syncScaleSelectDisplay() {
   document.getElementById('scale-zones-manage-btn').style.display = scaleZones.length > 0 ? '' : 'none';
   select.innerHTML =
     '<option value="">Select scale...</option>' +
+    (!scaleFeetPerInch && recentScales().length ? `<option value="last">Last used: ${scaleLabelFor(recentScales()[0])}</option>` : '') +
     STANDARD_SCALES.map((s, i) => `<option value="${i}">${s.label}</option>`).join('') +
     '<option value="custom">Custom...</option>' +
     '<option value="multiple">Multiple scales...</option>';
@@ -10084,19 +10113,28 @@ async function setupScaleSelect(sheet) {
       scaleFeetPerInch = parsed;
     } else if (val === 'saved') {
       // keep existing scaleFeetPerInch
+    } else if (val === 'last') {
+      scaleFeetPerInch = recentScales()[0];
     } else {
       scaleFeetPerInch = STANDARD_SCALES[Number(val)].feetPerInch;
     }
-    try {
-      await api('PATCH', `/api/projects/${projectId}/sheets/${sheetId}`, { scale_feet_per_inch: scaleFeetPerInch });
-      // Keeps the offline cache correct immediately rather than leaving it
-      // stale until the next full sync - see updateCachedSheetMetadata.
-      await updateCachedSheetMetadata(projectId, { id: sheetId, scale_feet_per_inch: scaleFeetPerInch });
-    } catch (err) {
-      // read-only role or offline - scale still usable locally this session, just won't persist
-    }
-    syncScaleSelectDisplay();
+    await saveSheetScale();
+    // Picked from the top bar while the prompt was waiting - carry on.
+    if (scaleFeetPerInch && scalePrompt.isOpen()) scalePrompt.resume();
   });
+}
+
+async function saveSheetScale() {
+  rememberScale(scaleFeetPerInch);
+  syncScaleSelectDisplay();
+  try {
+    await api('PATCH', `/api/projects/${projectId}/sheets/${sheetId}`, { scale_feet_per_inch: scaleFeetPerInch });
+    // Keeps the offline cache correct immediately rather than leaving it
+    // stale until the next full sync - see updateCachedSheetMetadata.
+    await updateCachedSheetMetadata(projectId, { id: sheetId, scale_feet_per_inch: scaleFeetPerInch });
+  } catch (err) {
+    // read-only role or offline - scale still usable locally this session, just won't persist
+  }
 }
 
 // ---------- Manage scale zones modal ----------
