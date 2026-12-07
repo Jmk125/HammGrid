@@ -231,9 +231,7 @@ let selectionAnchorId = null;
 // Sums each numeric column across whatever items are passed in. The By
 // Take-off view passes only items in expanded folders, so collapsing a
 // folder drops it out of the grand total (e.g. collapse Building B to see
-// just Building A's footing total); the CSV export passes every
-// search-filtered item regardless of collapse state, since a CSV has no
-// notion of "collapsed".
+// just Building A's footing total).
 function computeItemsTotals(items) {
   let totalSum = 0;
   const totalUnits = new Set();
@@ -304,10 +302,38 @@ function csvEscape(value) {
 // Built entirely client-side (no backend endpoint) - the output formula is
 // only ever evaluated in the browser (see takeoffFormula.js), and allItems
 // is already loaded, so there's nothing a server round-trip would add.
-// Exports whatever's currently visible (search-filtered), matching what's
-// on screen.
+// The By Take-off view asks first: just what's on screen (expanded folders,
+// matching the search) or every item. Other views have no folders to collapse,
+// so they export the search-filtered list straight away.
 function exportTakeoffsCsv() {
-  const items = allItems.filter((i) => matchesSearch(i.name, searchTerm));
+  if (currentView !== 'by-item') {
+    downloadTakeoffsCsv(allItems.filter((i) => matchesSearch(i.name, searchTerm)));
+    return;
+  }
+  const visible = visibleByItem;
+  const all = allItems;
+  const count = (n) => `${n} item${n === 1 ? '' : 's'}`;
+  openModal(`
+    <h2>Export CSV</h2>
+    <p>"Visible only" leaves out anything inside a collapsed folder or hidden by your search.</p>
+    <div class="modal-actions" style="flex-wrap:wrap;">
+      <button type="button" id="modal-cancel">Cancel</button>
+      <button type="button" id="modal-export-all">Everything (${count(all.length)})</button>
+      <button type="button" id="modal-export-visible" class="primary" ${visible.length ? '' : 'disabled'}>Visible only (${count(visible.length)})</button>
+    </div>
+  `);
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  document.getElementById('modal-export-all').addEventListener('click', () => {
+    closeModal();
+    downloadTakeoffsCsv(all);
+  });
+  document.getElementById('modal-export-visible').addEventListener('click', () => {
+    closeModal();
+    downloadTakeoffsCsv(visible);
+  });
+}
+
+function downloadTakeoffsCsv(items) {
   const header = ['Name', 'Type', 'Total', 'Total Unit', 'Take-off Qty', 'Take-off Unit', 'Perimeter (ft)', 'Instances'];
   const rows = items.map((item) => {
     const parts = outputAndRawNumeric(item, item.total_quantity);
@@ -380,6 +406,7 @@ async function loadItems() {
 // items land in a trailing "No Folder" bucket, which is also the only
 // bucket shown at all when the project has no folders yet.
 const FOLDER_INDENT_PX = 18;
+let visibleByItem = []; // rows on screen at the last render, in on-screen order - for "export visible"
 function renderByItemTable() {
   const items = allItems.filter((i) => matchesSearch(i.name, searchTerm));
   const tbody = document.querySelector('#takeoff-items-table tbody');
@@ -414,6 +441,7 @@ function renderByItemTable() {
     return n;
   }
   const visibleItems = []; // items not hidden inside a collapsed folder - what the totals row sums
+  visibleByItem = visibleItems;
 
   // Returns whether the folder is collapsed.
   function appendFolderHeader(key, name, depth, folder) {

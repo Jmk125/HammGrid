@@ -546,7 +546,8 @@ tr.ignored td { opacity: 0.5; }
   transform: none;
   border-radius: 0;
   justify-content: flex-start;
-  gap: 10px;
+  flex-wrap: wrap; /* a narrow drawing area takes a second row rather than pushing controls off-screen */
+  gap: 4px 10px;
   padding: 5px 12px;
   box-shadow: 0 -4px 14px rgba(0,0,0,0.25);
 }
@@ -1330,6 +1331,8 @@ tr.doc-selected { background: var(--accent-light); }
    space the rest of the time. flex: 0 0 auto so it never gets squeezed by
    the name's ellipsis instead of the other way around. */
 .takeoff-item-actions-live-qty { flex: 0 0 auto; white-space: nowrap; font-weight: 700; font-size: 13px; color: var(--accent); }
+/* Fixed minimum width so the bar's buttons don't shift as the digits change. */
+.takeoff-item-actions-segment { flex: 0 0 auto; min-width: 128px; white-space: pre; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* PlanSwift-style hold-M magnifier (see setupMagnifierLens in sheet.js) - a
    round lens that follows the cursor, positioned via JS (left/top), sized

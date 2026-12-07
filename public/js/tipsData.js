@@ -108,6 +108,13 @@ export const TIPS = [
     title: 'Show only drawings with take-offs',
     body: 'Turn on "Show take-off indicator on drawings" in Settings to get a badge and a Take-offs filter on the drawing list.' },
 
+  { id: 'segment-length', category: 'takeoff', needs: 'takeoff', added: '2026-12-07',
+    title: 'Hit a known dimension while tracing',
+    body: 'While tracing, the bottom bar measures from your last point to the cursor: true length on linear and perimeter, left/right and up/down on area.' },
+  { id: 'export-visible', category: 'takeoff', needs: 'takeoff', added: '2026-12-07',
+    title: 'Export just the folders you need',
+    body: 'Collapse the folders you do not want on the Take-offs page, press Export CSV and choose Visible only.' },
+
   // ---------- Viewing ----------
   { id: 'scale-prompt', category: 'view', added: NEW,
     title: 'Set the scale without breaking stride',
