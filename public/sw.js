@@ -10,7 +10,7 @@
 // note install() below fails closed: cache.addAll() rejects the whole
 // install if ANY url here 404s (e.g. a renamed/deleted page), so keep this
 // list in sync with public/ or the service worker stops updating entirely.
-const CACHE_NAME = 'app-shell-v41';
+const CACHE_NAME = 'app-shell-v42';
 
 const PRECACHE_URLS = [
   '/',
@@ -60,6 +60,10 @@ const PRECACHE_URLS = [
   '/js/takeoffFormulaCore.js',
   '/js/draggable.js',
   '/js/scalePrompt.js',
+  '/js/tips.js',
+  '/js/tipsData.js',
+  '/help.html',
+  '/js/help.js',
   '/js/takeoffOmit.js',
   '/js/takeoffHistory.js',
   '/js/sheetFind.js',

@@ -1,3 +1,4 @@
+import { addTipsButton, maybeShowStartupTips } from '/js/tips.js';
 import { getProjectSyncInfo, cacheProjectList, getCachedProjectList } from '/js/offline-store.js';
 import { openModal, closeModal, checkPendingJobs, renderNetworkIndicator, renderUserMenu, applyTheme, renderGlobalSidebar } from '/js/shell.js';
 
@@ -32,6 +33,7 @@ function renderTopbar() {
   `;
   renderUserMenu(topbar.querySelector('#user-menu-slot'), me);
   renderNetworkIndicator(topbar.querySelector('.topbar-actions'));
+  addTipsButton(topbar.querySelector('.topbar-actions'), me);
   const newBtn = topbar.querySelector('#new-project-btn');
   if (newBtn) newBtn.addEventListener('click', openNewProjectModal);
   const sidebarEl = document.getElementById('sidebar');
@@ -318,4 +320,5 @@ function setupProjectSelectionBar() {
   setupViewToggle();
   await loadProjects();
   checkPendingJobs();
+  maybeShowStartupTips(me);
 })();
