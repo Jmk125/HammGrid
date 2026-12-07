@@ -4982,6 +4982,43 @@ function updateLiveTakeoffQuantity(pts) {
   el.textContent = formatTakeoffQuantity(item, quantity);
 }
 
+// Length of just the segment being drawn (last placed point to the cursor),
+// so a known dimension like an 8' return can be hit without stopping to
+// measure. Linear and perimeter show true length; area shows how far left/right
+// and up/down the cursor is from that point. `segmentPts` is null when there's no
+// live segment (nothing placed yet, or the cursor isn't being tracked); the
+// slot stays up with a dash so the bar doesn't reflow between clicks.
+function updateLiveSegmentLength(segmentPts, scalePts) {
+  const el = document.getElementById('takeoff-item-actions-segment');
+  if (!el) return;
+  const isArea = takeoffTool === 'area';
+  if (!isArea && takeoffTool !== 'linear' && takeoffTool !== 'perimeter') {
+    el.style.display = 'none';
+    return;
+  }
+  el.style.display = '';
+  el.title = isArea ? 'Left/right and up/down from your last point to the cursor' : 'Length from your last point to the cursor';
+  if (!segmentPts) {
+    el.textContent = isArea ? '↔ —  ↕ —' : 'Segment: —';
+    return;
+  }
+  // Scaled by the whole trace's scale (not the segment's) so the segments
+  // always add up to the running total, even across a scale zone.
+  const feetPerInch = effectiveScaleFeetPerInch(scalePts);
+  const format = (pixels) => formatFeetInches(pixelsToFeet(pixels, feetPerInch));
+  if (isArea) {
+    const from = segmentPts[0];
+    const to = segmentPts[segmentPts.length - 1];
+    el.textContent = `↔ ${format(Math.abs(to.x - from.x))}  ↕ ${format(Math.abs(to.y - from.y))}`;
+    return;
+  }
+  let pixels = 0;
+  for (let i = 1; i < segmentPts.length; i++) {
+    pixels += Math.hypot(segmentPts[i].x - segmentPts[i - 1].x, segmentPts[i].y - segmentPts[i - 1].y);
+  }
+  el.textContent = `Segment: ${format(pixels)}`;
+}
+
 function getActiveTakeoffItem() {
   return takeoffItems.find((i) => i.id === activeTakeoffItemId) || null;
 }
@@ -5072,6 +5109,14 @@ function redrawTakeoff(livePt) {
 
   updateLiveTakeoffQuantity(linePts);
   updateLiveTakeoffItemTotals(linePts);
+  // Everything in linePts past the last placed point - two points for a
+  // straight run, the whole tessellated curve while previewing an arc.
+  // In Box mode linePts are the four corners, so measure corner to cursor.
+  let segmentPts = null;
+  if (livePt && takeoffPoints.length) {
+    segmentPts = isBoxPreview ? [takeoffPoints[0], livePt] : linePts.slice(takeoffPoints.length - 1);
+  }
+  updateLiveSegmentLength(segmentPts, linePts);
   updateUndoButtons();
   if (linePts.length === 0) return;
 
@@ -9121,6 +9166,7 @@ function showTakeoffItemActionsBar(item, isArmed) {
   // group - a stale number from whatever was last being traced shouldn't
   // linger after switching items until the next mousemove happens to fire.
   document.getElementById('takeoff-item-actions-live-qty').textContent = '';
+  updateLiveSegmentLength(null);
   const isMulti = isArmed && multiSelectExtraItemIds.size > 0;
   document.getElementById('takeoff-item-actions-dot').style.background = item.color;
   // Edit/Remove/Delete are single-item actions - with several items combined
@@ -9157,6 +9203,7 @@ function showTakeoffItemActionsBar(item, isArmed) {
 function showAssemblyActionsBar(assembly, isArmed) {
   const group = document.getElementById('takeoff-item-actions-group');
   document.getElementById('takeoff-item-actions-live-qty').textContent = '';
+  updateLiveSegmentLength(null);
   document.getElementById('takeoff-item-actions-dot').style.background = 'var(--border)';
   const linkedCount = ['area', 'top', 'bottom', 'left', 'right'].filter((k) => assembly[`${k}_item_id`]).length;
   document.getElementById('takeoff-item-actions-name').textContent = `${assembly.name} (${linkedCount}/5 linked)`;
