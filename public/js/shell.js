@@ -3,6 +3,7 @@
 // instead of duplicated per-page HTML so nav/branding changes happen once.
 
 import { makeDraggable } from '/js/draggable.js';
+import { addTipsButton } from '/js/tips.js';
 
 export function openModal(innerHtml) {
   closeModal();
@@ -553,6 +554,7 @@ export async function renderShell({
   `;
   renderUserMenu(topbarEl.querySelector('#user-menu-slot'), me);
   renderNetworkIndicator(topbarEl.querySelector('.topbar-actions'));
+  addTipsButton(topbarEl.querySelector('.topbar-actions'), me);
   if (active === 'viewer' && projectId) renderSheetHistoryControls(topbarEl, projectId, combinedProjectIds);
   const newRevBtn = topbarEl.querySelector('#new-revision-btn');
   if (newRevBtn) newRevBtn.addEventListener('click', () => newRevisionModal(projectId));

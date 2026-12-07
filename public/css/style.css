@@ -772,6 +772,31 @@ tr.ignored td { opacity: 0.5; }
 .scale-prompt-heading { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
 .scale-prompt-custom { display: flex; gap: 6px; margin-top: 10px; }
 .scale-prompt-custom input { flex: 1; min-width: 0; }
+/* Feature tips (tips.js) */
+.modal:has(.tips-window) { width: 520px; }
+.tip-card { min-height: 150px; }
+.tip-card h3 { margin: 4px 0 6px; }
+.tip-card p { margin: 0 0 10px; line-height: 1.5; }
+.tip-meta { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.tip-new { background: var(--accent); color: #fff; border-radius: 999px; padding: 1px 8px; }
+.tip-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+kbd { background: var(--bg); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 2px 8px; font-family: monospace; font-size: 12px; white-space: pre; }
+.tip-media img, .tip-media video { display: block; width: 100%; max-height: 40vh; object-fit: contain; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px; }
+.tips-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0 12px; }
+.tips-dots { display: flex; gap: 8px; }
+.tips-dots button { width: 10px; height: 10px; min-height: 0; padding: 0; border-radius: 50%; border: none; background: var(--border); }
+.tips-dots button.active { background: var(--accent); }
+.tips-links { display: flex; gap: 16px; align-items: center; font-size: 13px; margin-bottom: 12px; }
+.tips-link-btn { background: none; border: none; padding: 0; color: var(--accent); font-size: 13px; cursor: pointer; }
+.tips-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 12px; }
+.shortcut-sheet { columns: 2 260px; column-gap: 24px; }
+.shortcut-sheet section { break-inside: avoid; margin-bottom: 14px; }
+.shortcut-sheet h4 { margin: 0 0 6px; }
+.shortcut-row { display: grid; grid-template-columns: 120px 1fr; gap: 8px; align-items: baseline; margin-bottom: 5px; font-size: 13px; }
+.shortcut-row kbd { justify-self: start; white-space: normal; }
+.help-tips-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.help-tips-bar input { flex: 1; min-width: 200px; }
+.help-tips-category { font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--muted); margin: 12px 0 4px; }
 .takeoff-advanced-add-btn { width: 100%; margin-bottom: 12px; }
 .takeoff-formula-hint { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .takeoff-formula-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

@@ -79,6 +79,9 @@ async function save(patch) {
   document.querySelectorAll('input[name="theme"]').forEach((input) => {
     input.addEventListener('change', () => save({ theme: input.value }));
   });
+  const tipsBox = document.getElementById('show-tips-checkbox');
+  tipsBox.checked = settings.showTips !== false;
+  tipsBox.addEventListener('change', () => save({ showTips: tipsBox.checked }));
   const badgesBox = document.getElementById('takeoff-badges-checkbox');
   badgesBox.checked = !!settings.showTakeoffBadges;
   if (!(me.role === 'admin' || me.can_takeoff)) document.getElementById('takeoff-badge-card').style.display = 'none';
