@@ -16,7 +16,7 @@ import {
   getCachedPinImage,
 } from '/js/offline-store.js';
 import { createPinnedDetails } from '/js/pinnedDetails.js';
-import { renderShell, openModal, closeModal, showToast, promptModal, confirmModal } from '/js/shell.js';
+import { renderShell, setPageTitle, openModal, closeModal, showToast, promptModal, confirmModal } from '/js/shell.js';
 import { setupZoomPan as setupSharedZoomPan } from '/js/zoomPan.js';
 import { setupAdvancedFields, wireNamePreview } from '/js/takeoffAdvancedFields.js';
 import { bindRuleColor, parseColorRule, templateSwatchStyle } from '/js/takeoffColorRuleUI.js';
@@ -10413,7 +10413,7 @@ async function loadSheetOffline() {
   currentSheet = sheet;
   allVersions = versions;
   displayedVersionId = sheet.current_version_id;
-  document.title = `${sheet.sheet_number} — HammGrid`;
+  setPageTitle(sheet.sheet_number, projectId);
   ensureCurrentSheetInOpenTabs();
   renderTabStrip();
 
