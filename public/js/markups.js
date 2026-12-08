@@ -20,6 +20,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const CLOUD_BUMP_SIZE = { 'cloud-small': 14, 'cloud-large': 30 };
 
 const TOOL_ICONS = {
+  multiselect:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3M14 3h3a2 2 0 0 1 2 2v3M8 19H5a2 2 0 0 1-2-2v-3M10 3h2M3 10v2"/><path d="M11 11l10 4-4.5 1.5L15 21z"/></svg>',
   line: '<svg viewBox="0 0 20 20"><line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   arrow:
     '<svg viewBox="0 0 20 20"><line x1="3" y1="17" x2="15" y2="5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 5 L15 5 L15 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -179,6 +181,11 @@ export function initMarkups({
   let editingId = null;
   let handleDrag = null;
   let bodyDrag = null;
+  // Select-several mode (the 'multiselect' tool): ids picked for a bulk
+  // publish/unpublish/delete.
+  const multiIds = new Set();
+  let multiBar = null;
+  let multiBusy = false;
   // documentId -> its document_versions array (newest first), lazily fetched
   // the first time a photo pin's popup is opened and reused after that -
   // repopulated wholesale (not appended to) whenever a photo is added, since
@@ -489,7 +496,8 @@ export function initMarkups({
     }, { passive: false });
     node.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (editingId === m.id) return;
+      // Select-several mode toggles on release instead (finishMultiSelect).
+      if (editingId === m.id || activeTool === 'multiselect') return;
       selectMarkup(m.id);
     });
     return node;
@@ -628,6 +636,7 @@ export function initMarkups({
     if (hidden) {
       selectedId = null;
       editingId = null;
+      if (activeTool === 'multiselect') activateTool('select');
     }
     updateVisibilityBtn();
     renderAll();
@@ -652,7 +661,188 @@ export function initMarkups({
       const m = findMarkup(editingId);
       if (m) svgEl.appendChild(renderHandles(m));
     }
+    renderMultiSelection();
     positionPopup(refreshPopup);
+  }
+
+  // Outline around each picked markup, plus the action bar.
+  function renderMultiSelection() {
+    svgEl.querySelectorAll('.markup-multi-outline').forEach((n) => n.remove());
+    if (activeTool === 'multiselect') {
+      const pad = 4 / currentZoomScale;
+      for (const m of visibleMarkups()) {
+        if (!multiIds.has(m.id)) continue;
+        const node = svgEl.querySelector(`[data-markup-id="${m.id}"]`);
+        if (!node) continue;
+        const b = node.getBBox();
+        const box = el('rect');
+        box.setAttribute('class', 'markup-multi-outline');
+        box.dataset.handlesFor = m.id;
+        box.setAttribute('x', b.x - pad);
+        box.setAttribute('y', b.y - pad);
+        box.setAttribute('width', b.width + pad * 2);
+        box.setAttribute('height', b.height + pad * 2);
+        box.setAttribute('stroke-width', 2.5 / currentZoomScale);
+        box.setAttribute('stroke-dasharray', `${6 / currentZoomScale} ${3 / currentZoomScale}`);
+        svgEl.appendChild(box);
+      }
+    }
+    renderMultiBar();
+  }
+
+  function pickedMarkups() {
+    return visibleMarkups().filter((m) => multiIds.has(m.id));
+  }
+
+  function renderMultiBar() {
+    if (activeTool !== 'multiselect') {
+      if (multiBar) multiBar.style.display = 'none';
+      return;
+    }
+    if (!multiBar) {
+      multiBar = document.createElement('div');
+      multiBar.className = 'markup-multi-bar';
+      svgEl.closest('.zoom-wrap').appendChild(multiBar);
+    }
+    const picked = pickedMarkups();
+    const toPublish = picked.filter((m) => permissions(m).canPublish && m.visibility !== 'published');
+    const toUnpublish = picked.filter((m) => permissions(m).canPublish && m.visibility === 'published');
+    const toDelete = picked.filter((m) => permissions(m).canDelete);
+    multiBar.innerHTML = '';
+    multiBar.style.display = 'flex';
+    const label = document.createElement('span');
+    label.textContent = multiBusy ? 'Working...' : picked.length ? `${picked.length} selected` : 'Tap markups or drag a box';
+    multiBar.appendChild(label);
+    const addButton = (text, enabled, onClick, className) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = text;
+      btn.disabled = multiBusy || !enabled;
+      if (className) btn.className = className;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClick();
+      });
+      multiBar.appendChild(btn);
+    };
+    addButton('Select all', picked.length < visibleMarkups().length, () => {
+      for (const m of visibleMarkups()) multiIds.add(m.id);
+      renderMultiSelection();
+    });
+    addButton('Clear', picked.length, () => {
+      multiIds.clear();
+      renderMultiSelection();
+    });
+    if (me.role === 'admin' || me.role === 'editor') {
+      addButton(`Publish${toPublish.length ? ` (${toPublish.length})` : ''}`, toPublish.length, () => bulkSetVisibility(toPublish, 'published'));
+      if (toUnpublish.length) addButton(`Unpublish (${toUnpublish.length})`, true, () => bulkSetVisibility(toUnpublish, 'private'));
+    }
+    addButton(`Delete${toDelete.length ? ` (${toDelete.length})` : ''}`, toDelete.length, () => bulkDelete(toDelete, picked.length), 'danger');
+    addButton('Done', true, () => activateTool('select'));
+  }
+
+  // One request per markup, in order. A dropped connection stops the run
+  // rather than failing every remaining one.
+  async function runBulk(list, action) {
+    let done = 0;
+    let error = null;
+    multiBusy = true;
+    renderMultiBar();
+    for (const m of list) {
+      try {
+        await action(m);
+        done += 1;
+      } catch (err) {
+        error = err;
+        if (!err.status) break;
+      }
+    }
+    multiBusy = false;
+    return { done, error };
+  }
+
+  function reportBulk(verb, total, { done, error }) {
+    if (!error) {
+      showToast(`${verb} ${done} markup${done === 1 ? '' : 's'}.`, 'success');
+      return;
+    }
+    const why = error.status ? error.message : 'no connection';
+    showToast(`${verb} ${done} of ${total} markups - the rest are still selected (${why}).`, 'error');
+  }
+
+  async function bulkSetVisibility(list, visibility) {
+    const result = await runBulk(list, async (m) => {
+      if (m.pending && (await updateQueuedMarkup(m.outboxId, { visibility }))) {
+        m.visibility = visibility;
+      } else {
+        const { markup } = await api('PATCH', `/api/markups/${m.id}`, { visibility });
+        Object.assign(m, markup);
+      }
+      multiIds.delete(m.id);
+    });
+    reportBulk(visibility === 'published' ? 'Published' : 'Unpublished', list.length, result);
+    renderAll();
+  }
+
+  async function bulkDelete(list, pickedCount) {
+    const skipped = pickedCount - list.length;
+    const title = `Delete ${list.length} markup${list.length === 1 ? '' : 's'}?`;
+    const notes = [];
+    if (skipped) notes.push(`${skipped} selected belong to someone else and will be left.`);
+    if (list.some((m) => m.pending)) notes.push('Any not uploaded yet are removed from this device, along with their photos.');
+    const hasPhotos = list.some((m) => m.type === 'photo' && m.linked_document_id);
+    let deletePhotosToo = false;
+    if (hasPhotos) {
+      const choice = await confirmDeletePhotoPin(title, ['Some of these pins have photos attached. Keep them as regular documents, or delete them too?', ...notes].join(' '));
+      if (!choice) return;
+      deletePhotosToo = choice === 'both';
+    } else {
+      const ok = await confirmModal({ title, message: notes.join(' '), confirmLabel: 'Delete', danger: true });
+      if (!ok) return;
+    }
+    let photoFailures = 0;
+    const result = await runBulk(list, async (m) => {
+      if (m.pending) {
+        await deleteQueuedMarkup(m.outboxId);
+      } else {
+        if (deletePhotosToo && m.type === 'photo' && m.linked_document_id) {
+          try {
+            await api('DELETE', `/api/documents/${m.linked_document_id}`);
+          } catch (err) {
+            if (!err.status) throw err;
+            photoFailures += 1;
+          }
+        }
+        await api('DELETE', `/api/markups/${m.id}`);
+      }
+      markups = markups.filter((x) => x.id !== m.id);
+      multiIds.delete(m.id);
+    });
+    await refreshQueuedPhotos();
+    reportBulk('Deleted', list.length, result);
+    if (photoFailures) showToast(`The photos for ${photoFailures} pin${photoFailures === 1 ? '' : 's'} could not be deleted.`, 'error');
+    renderAll();
+  }
+
+  // Release of a press in select-several mode: a drag adds everything the box
+  // touches, a tap toggles the one markup under it.
+  function finishMultiSelect(pt, { start, targetId }) {
+    const x0 = Math.min(pt.x, start.x);
+    const y0 = Math.min(pt.y, start.y);
+    const x1 = Math.max(pt.x, start.x);
+    const y1 = Math.max(pt.y, start.y);
+    if (Math.hypot(x1 - x0, y1 - y0) > 6 / currentZoomScale) {
+      for (const m of visibleMarkups()) {
+        const node = svgEl.querySelector(`[data-markup-id="${m.id}"]`);
+        if (!node) continue;
+        const b = node.getBBox();
+        if (b.x <= x1 && b.x + b.width >= x0 && b.y <= y1 && b.y + b.height >= y0) multiIds.add(m.id);
+      }
+    } else if (targetId != null) {
+      if (multiIds.has(targetId)) multiIds.delete(targetId);
+      else multiIds.add(targetId);
+    }
+    renderMultiSelection();
   }
 
   function permissions(m) {
@@ -1079,7 +1269,10 @@ export function initMarkups({
             showToast('Photo saved on this device - it will upload automatically once you are back online.', 'info');
           }
         });
-        popupEl.appendChild(addBtn);
+        // Under the title row, not after the photos: a pin with several
+        // photos pushed it off the bottom of an iPad screen.
+        addBtn.className = 'markup-popup-add-photo';
+        popupEl.insertBefore(addBtn, buttonRow.nextSibling);
       }
     }
   }
@@ -1601,15 +1794,18 @@ export function initMarkups({
   // pin" is genuinely ambiguous for a photo pin: keep the photos as
   // ordinary standalone documents in their folder, or remove them too.
   // Resolves 'pin-only', 'both', or null if cancelled.
-  function confirmDeletePhotoPin() {
+  function confirmDeletePhotoPin(
+    title = 'Delete this photo pin?',
+    message = 'This pin has photo(s) attached. Keep them as regular documents, or delete them too?'
+  ) {
     return new Promise((resolve) => {
       const backdrop = openModal(`
-        <h2>Delete this photo pin?</h2>
-        <p class="muted">This pin has photo(s) attached. Keep them as regular documents, or delete them too?</p>
+        <h2>${escapeHtml(title)}</h2>
+        <p class="muted">${escapeHtml(message)}</p>
         <div class="modal-actions">
           <button type="button" id="photo-del-cancel">Cancel</button>
-          <button type="button" id="photo-del-pin-only">Delete pin, keep photos</button>
-          <button type="button" class="danger" id="photo-del-both">Delete pin and photos</button>
+          <button type="button" id="photo-del-pin-only">Delete, keep photos</button>
+          <button type="button" class="danger" id="photo-del-both">Delete with photos</button>
         </div>
       `);
       let resolved = false;
@@ -1780,7 +1976,9 @@ export function initMarkups({
       showToast('Markups shown again.', 'info');
     }
     activeTool = tool;
+    multiIds.clear();
     deselect();
+    renderMultiSelection();
     document.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
     svgEl.style.cursor = tool === 'select' ? 'default' : 'crosshair';
     if (onToolChange) onToolChange(tool);
@@ -1789,6 +1987,7 @@ export function initMarkups({
   // Icon buttons built here (not static HTML) since the SVG markup is
   // sizeable and this module already owns all tool-related state/behavior.
   const TOOL_DEFS = [
+    { tool: 'multiselect', icon: TOOL_ICONS.multiselect, title: 'Select several - tap or box markups to publish or delete together' },
     { tool: 'line', icon: TOOL_ICONS.line, title: 'Line' },
     { tool: 'arrow', icon: TOOL_ICONS.arrow, title: 'Arrow' },
     { tool: 'rect', icon: TOOL_ICONS.rect, title: 'Rectangle' },
@@ -1877,6 +2076,20 @@ export function initMarkups({
   });
 
   async function startDrawing(evt) {
+    if (activeTool === 'multiselect') {
+      // May start on top of a markup - pins are often packed close together.
+      if (multiBusy) return;
+      evt.preventDefault();
+      if (previewEl) previewEl.remove();
+      const hit = evt.target.closest('[data-markup-id]');
+      drawing = { type: 'multiselect', start: getSvgPoint(evt), targetId: hit ? Number(hit.dataset.markupId) : null };
+      previewEl = el('rect');
+      previewEl.setAttribute('class', 'markup-multi-marquee');
+      previewEl.setAttribute('stroke-width', 1.5 / currentZoomScale);
+      previewEl.setAttribute('stroke-dasharray', `${5 / currentZoomScale} ${3 / currentZoomScale}`);
+      svgEl.appendChild(previewEl);
+      return;
+    }
     if (activeTool === 'select' || evt.target !== svgEl) return;
     evt.preventDefault();
     const pt = getSvgPoint(evt);
@@ -1970,6 +2183,14 @@ export function initMarkups({
     const pt = getSvgPoint(evt);
     const { type } = drawing;
 
+    if (type === 'multiselect') {
+      const press = drawing;
+      if (previewEl) previewEl.remove();
+      drawing = null;
+      finishMultiSelect(pt, press);
+      return true;
+    }
+
     if (type === 'photo') {
       // Saves immediately as an empty (red/"pending") pin - same
       // create-then-let-the-popup-fill-it-in pattern as flag below, rather
@@ -2045,7 +2266,14 @@ export function initMarkups({
   svgEl.addEventListener('mousemove', updateDrawing);
 
   svgEl.addEventListener('touchstart', (e) => {
-    if (!isPrimaryTouch(e)) return;
+    if (!isPrimaryTouch(e)) {
+      // A second finger means pinch-zoom, not a selection box.
+      if (drawing && drawing.type === 'multiselect') {
+        previewEl.remove();
+        drawing = null;
+      }
+      return;
+    }
     startDrawing(e);
   }, { passive: false });
   svgEl.addEventListener('touchmove', (e) => {
@@ -2149,6 +2377,7 @@ export function initMarkups({
       Object.assign(m, markup);
       if (selectedId === localId) selectedId = markup.id;
       if (editingId === localId) editingId = markup.id;
+      if (multiIds.delete(localId)) multiIds.add(markup.id);
     }
     for (const u of e.detail.uploaded) {
       if (u.document && documents && !documents.some((d) => d.id === u.document.id)) documents.push(u.document);
@@ -2195,11 +2424,15 @@ export function initMarkups({
       renderAll({ refreshPopup: false });
     },
     setPage(n) {
+      if (n !== currentPage) multiIds.clear();
       currentPage = n;
       renderAll({ refreshPopup: false });
     },
     isToolActive() {
       return activeTool !== 'select';
+    },
+    isMultiSelecting() {
+      return activeTool === 'multiselect';
     },
     hasSelection() {
       return !!selectedId;

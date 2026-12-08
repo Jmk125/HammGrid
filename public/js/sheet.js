@@ -467,6 +467,8 @@ function setupZoomPan() {
     isPanBlocked: (e) => {
       if (overlayAlignActive) return true;
       if (freezeArmed || freezeDragStart) return true;
+      // Select-several only needs the left button, so right-drag still pans.
+      if (markupsController && markupsController.isMultiSelecting()) return e.button !== 2;
       if (markupsController && markupsController.isToolActive()) return true;
       if (measureTool) return true;
       // Same rule as takeoffTool below - left is reserved for point/segment/
