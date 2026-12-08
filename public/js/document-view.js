@@ -1,7 +1,7 @@
 import * as pdfjsLib from '/vendor/pdfjs/pdf.min.mjs';
 import { setupZoomPan as setupSharedZoomPan } from '/js/zoomPan.js';
 import { initMarkups } from '/js/markups.js';
-import { renderUserMenu, applyTheme } from '/js/shell.js';
+import { renderUserMenu, applyTheme, setPageTitle } from '/js/shell.js';
 import { pinDocumentToDrawing } from '/js/pinToDrawing.js';
 import { getCachedDocumentById, getCachedDocumentAsset } from '/js/offline-store.js';
 
@@ -711,6 +711,7 @@ document.getElementById('download-doc-btn').addEventListener('click', () => {
       try {
         const { document: doc, versions } = await api('GET', `/api/documents/${documentId}`);
         projectId = doc.project_id;
+        setPageTitle(doc.name, projectId);
         const shownVersion = versionId ? versions.find((v) => String(v.id) === versionId) : versions[0];
         const revisionLabel = shownVersion && shownVersion.revision_name ? shownVersion.revision_name : 'Original';
         const issueDate = shownVersion && shownVersion.issue_date ? ` (${shownVersion.issue_date})` : '';

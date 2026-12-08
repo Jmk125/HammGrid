@@ -524,6 +524,45 @@ export function renderGlobalSidebar(sidebarEl, active, me) {
   `;
 }
 
+// Browser tab title: "<page> — <project> — <app>". The sheet and document
+// pages pass their own label (sheet number / document name) to setPageTitle();
+// every other project page gets one from this table via renderShell().
+const APP_NAME = 'HammGrid';
+const PAGE_LABELS = {
+  '/viewer.html': 'Sheets',
+  '/documents.html': 'Documents',
+  '/flags.html': 'Flags',
+  '/shares.html': 'Invite',
+  '/activity.html': 'Activity Log',
+  '/users.html': 'Users',
+  '/project-settings.html': 'Project Settings',
+  '/revision.html': 'Revision',
+  '/takeoffs.html': 'Take-offs',
+  '/help.html': 'Help',
+};
+
+// Falls back to the offline project list so the name still shows in the field.
+async function getProjectName(projectId) {
+  try {
+    const { project } = await api('GET', `/api/projects/${projectId}`);
+    return project.name;
+  } catch {
+    try {
+      const { getCachedProjectList } = await import('/js/offline-store.js');
+      const cached = (await getCachedProjectList()).find((p) => String(p.id) === String(projectId));
+      return cached ? cached.name : '';
+    } catch {
+      return '';
+    }
+  }
+}
+
+export async function setPageTitle(label, projectId) {
+  const title = (name) => [label, name, APP_NAME].filter(Boolean).join(' — ');
+  document.title = title(); // right away; the name fills in once it arrives
+  if (projectId) document.title = title(await getProjectName(projectId));
+}
+
 export async function renderShell({
   topbarEl,
   sidebarEl,
@@ -540,6 +579,8 @@ export async function renderShell({
   if (sheetHistoryEntry) recordSheetVisit(projectId, sheetHistoryEntry);
   checkPendingJobs();
   applyTheme(me.settings);
+  const pageLabel = PAGE_LABELS[window.location.pathname];
+  if (pageLabel && projectId) setPageTitle(pageLabel, projectId); // not awaited - never delays the page
 
   topbarEl.innerHTML = `
     <div class="row" style="gap:6px;">
