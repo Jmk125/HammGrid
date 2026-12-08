@@ -1721,6 +1721,48 @@ tr.doc-selected { background: var(--accent-light); }
   background: radial-gradient(circle, rgba(255,255,255,0.5) 1px, transparent 1.5px) center / 6px 6px;
   opacity: 0.8;
 }
+.markup-popup button.markup-popup-add-photo {
+  background: var(--accent);
+  font-weight: 600;
+  min-height: 36px;
+}
+.markup-popup button.markup-popup-add-photo:hover { background: var(--accent); filter: brightness(1.12); }
+/* Select-several mode (markups.js 'multiselect' tool). */
+.markup-multi-outline { fill: none; stroke: #f59e0b; pointer-events: none; }
+.markup-multi-marquee { fill: rgba(245,158,11,0.12); stroke: #f59e0b; pointer-events: none; }
+.markup-multi-bar {
+  position: absolute;
+  z-index: 16;
+  left: 50%;
+  top: 54px; /* under the version badge; take-off bars own the bottom */
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--navy);
+  color: #fff;
+  font-size: 13px;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+}
+.markup-multi-bar span { padding: 0 6px; font-weight: 600; }
+.markup-multi-bar button {
+  background: rgba(255,255,255,0.12);
+  border: none;
+  color: #fff;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.markup-multi-bar button.danger { background: #b91c1c; }
+.markup-multi-bar button:disabled { opacity: 0.4; }
 .markup-popup-photo-gallery { cursor: grab; }
 .markup-popup-photo-gallery.panning { cursor: grabbing; user-select: none; }
 .markup-popup button {
