@@ -602,6 +602,95 @@ function renderByItemTable() {
   });
   updateSelectionUi();
 
+  // ---- drag to move: drag any row (or the whole selection if the row is part
+  // of it) onto a folder header - or onto another item row, which means "that
+  // item's folder" - to move them all at once. Dragging an unselected row
+  // moves just that row.
+  const itemById = new Map(items.map((i) => [i.id, i]));
+  let dragIds = [];
+  function dropFolderOf(tr) {
+    if (tr.classList.contains('takeoff-folder-header-row')) {
+      const key = tr.querySelector('.takeoff-folder-toggle').dataset.key;
+      return key === 'none' ? null : Number(key);
+    }
+    if (tr.dataset.itemId) return itemById.get(Number(tr.dataset.itemId))?.folder_id ?? null;
+    return undefined; // not a drop target
+  }
+  function clearDropHighlights() {
+    tbody.querySelectorAll('.takeoff-drop-target').forEach((el) => el.classList.remove('takeoff-drop-target'));
+  }
+  function dropGroupRows(tr) {
+    // Highlight the whole destination group so it's obvious where they land:
+    // for a header, just the header; for an item row, its neighbours too.
+    if (tr.classList.contains('takeoff-folder-header-row')) return [tr];
+    const folderId = dropFolderOf(tr);
+    return [...tbody.querySelectorAll('tr[data-item-id]')].filter((r) => dropFolderOf(r) === folderId);
+  }
+  tbody.querySelectorAll('tr[data-item-id]').forEach((tr) => {
+    tr.draggable = true;
+    tr.addEventListener('dragstart', (e) => {
+      const id = Number(tr.dataset.itemId);
+      if (!selectedItemIds.has(id)) {
+        selectedItemIds.clear();
+        selectedItemIds.add(id);
+        selectionAnchorId = id;
+        updateSelectionUi();
+      }
+      dragIds = visibleItems.filter((i) => selectedItemIds.has(i.id)).map((i) => i.id);
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', `${dragIds.length} take-off${dragIds.length === 1 ? '' : 's'}`);
+      const ghost = document.createElement('div');
+      ghost.className = 'takeoff-drag-ghost';
+      ghost.textContent = `Move ${dragIds.length} take-off${dragIds.length === 1 ? '' : 's'}`;
+      document.body.appendChild(ghost);
+      e.dataTransfer.setDragImage(ghost, 10, 10);
+      setTimeout(() => ghost.remove(), 0);
+      tbody.classList.add('takeoff-dragging');
+    });
+    tr.addEventListener('dragend', () => {
+      dragIds = [];
+      tbody.classList.remove('takeoff-dragging');
+      clearDropHighlights();
+    });
+  });
+  tbody.querySelectorAll('tr.takeoff-folder-header-row, tr[data-item-id]').forEach((tr) => {
+    tr.addEventListener('dragover', (e) => {
+      if (!dragIds.length) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      if (tr.classList.contains('takeoff-drop-target')) return;
+      clearDropHighlights();
+      dropGroupRows(tr).forEach((r) => r.classList.add('takeoff-drop-target'));
+    });
+    tr.addEventListener('drop', async (e) => {
+      if (!dragIds.length) return;
+      e.preventDefault();
+      const target = dropFolderOf(tr);
+      const moving = dragIds.filter((id) => (itemById.get(id)?.folder_id ?? null) !== target);
+      dragIds = [];
+      clearDropHighlights();
+      tbody.classList.remove('takeoff-dragging');
+      if (!moving.length) return;
+      try {
+        for (const id of moving) {
+          await api('PATCH', `/api/projects/${projectId}/take-off-items/${id}`, { folder_id: target });
+        }
+        const name = target ? folderPathById(target) || 'folder' : 'No Folder';
+        showToast(`Moved ${moving.length} take-off${moving.length === 1 ? '' : 's'} to ${name}.`, 'success');
+        if (target) {
+          // A collapsed destination would make the move look like a deletion.
+          const folderMap = new Map((allFolders || []).map((f) => [f.id, f]));
+          for (let id = target; id; id = folderMap.get(id)?.parent_folder_id) collapsedItemFolders.delete(String(id));
+          saveCollapsedFolders(itemFolderCollapseKey, collapsedItemFolders);
+        }
+        await loadItems();
+      } catch (err) {
+        showToast(`Failed to move: ${err.message}`, 'error');
+        await loadItems();
+      }
+    });
+  });
+
   updateExpandAllButtonLabel();
 
   tbody.querySelectorAll('[data-action="edit"]').forEach((btn) => {
