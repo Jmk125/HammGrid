@@ -1160,7 +1160,7 @@ export function initMarkups({
       const commentInput = document.createElement('textarea');
       commentInput.className = 'markup-popup-flag-comment';
       commentInput.placeholder = 'Comment';
-      commentInput.rows = 3;
+      commentInput.rows = 9;
       commentInput.value = m.geometry.comment || '';
       commentInput.readOnly = !perm.canEdit;
       popupEl.appendChild(commentInput);

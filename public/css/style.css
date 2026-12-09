@@ -1788,8 +1788,9 @@ tr.doc-selected { background: var(--accent-light); }
 .markup-popup-flag-desc,
 .markup-popup-flag-comment,
 .markup-popup-flag-tag {
-  width: 220px;
-  font-size: 12px;
+  width: min(460px, calc(100vw - 60px));
+  box-sizing: border-box;
+  font-size: 13px;
   font-family: inherit;
   padding: 6px 8px;
   border-radius: 4px;
@@ -1797,7 +1798,7 @@ tr.doc-selected { background: var(--accent-light); }
   background: rgba(255,255,255,0.08);
   color: #fff;
 }
-.markup-popup-flag-comment { resize: vertical; }
+.markup-popup-flag-comment { resize: both; min-height: 120px; max-width: calc(100vw - 60px); }
 .markup-popup-flag-desc::placeholder,
 .markup-popup-flag-comment::placeholder,
 .markup-popup-flag-tag::placeholder { color: rgba(255,255,255,0.5); }
