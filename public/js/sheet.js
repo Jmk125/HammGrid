@@ -5721,6 +5721,76 @@ function showTakeoffContextMenu(x, y, instance, withCopy = false) {
   }, 0);
 }
 
+// Link tool: the box was just dragged on the sheet; ask which drawing it opens.
+// Manual links persist across versions (source_version_id stays null).
+async function openManualLinkPicker(rect) {
+  let sheets;
+  try {
+    ({ sheets } = await api('GET', `/api/projects/${projectId}/sheets`));
+  } catch {
+    showToast('Adding a link needs a connection.', 'error');
+    return;
+  }
+  sheets = sheets.filter((s) => String(s.id) !== String(sheetId));
+  openModal(`
+    <h2>Link to drawing</h2>
+    <input type="text" id="manual-link-search" placeholder="Search sheet number or title..." autocomplete="off">
+    <div class="overlay-picker-list" id="manual-link-list" style="margin-top:10px;"></div>
+    <div class="modal-actions"><button type="button" id="modal-cancel">Cancel</button></div>
+  `);
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  const listEl = document.getElementById('manual-link-list');
+  const searchEl = document.getElementById('manual-link-search');
+  let saving = false;
+
+  async function pick(target) {
+    if (saving) return;
+    saving = true;
+    try {
+      await api('POST', `/api/projects/${projectId}/sheets/${sheetId}/links`, {
+        target_sheet_id: target.id,
+        rect,
+      });
+      closeModal();
+      showToast(`Linked to ${target.sheet_number}.`, 'success');
+      loadSheetLinks(displayedVersionId);
+    } catch (err) {
+      saving = false;
+      showToast(err.message || "Couldn't add the link.", 'error');
+    }
+  }
+
+  function render(filter) {
+    listEl.innerHTML = '';
+    const f = (filter || '').toLowerCase();
+    const matches = sheets
+      .filter((s) => !f || `${s.sheet_number} ${s.current_title || ''}`.toLowerCase().includes(f))
+      .sort((a, b) => naturalSheetCompare(a.sheet_number, b.sheet_number));
+    if (!matches.length) {
+      const empty = document.createElement('div');
+      empty.className = 'overlay-picker-group-label';
+      empty.textContent = 'No matching sheets';
+      listEl.appendChild(empty);
+    }
+    for (const s of matches) {
+      const item = document.createElement('div');
+      item.className = 'overlay-picker-item';
+      item.textContent = `${s.sheet_number} - ${s.current_title || ''}`;
+      item.addEventListener('click', () => pick(s));
+      listEl.appendChild(item);
+    }
+  }
+  searchEl.addEventListener('input', () => render(searchEl.value));
+  // Enter picks the only remaining match, so typing "A201" + Enter is enough.
+  searchEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && listEl.querySelectorAll('.overlay-picker-item').length === 1) {
+      listEl.querySelector('.overlay-picker-item').click();
+    }
+  });
+  render('');
+  searchEl.focus();
+}
+
 // Reuses #takeoff-context-menu's id/CSS and hideTakeoffContextMenu, same
 // convention every other context menu in this file already follows.
 function showSheetLinkContextMenu(x, y, link, anchorEl) {
@@ -5744,6 +5814,9 @@ function showSheetLinkContextMenu(x, y, link, anchorEl) {
     <button type="button" data-action="tab">Open in new tab</button>
     <button type="button" data-action="window">Open in new window</button>
     <button type="button" data-action="intab">Open as tab within drawing view</button>
+    ${link.link_type === 'manual' && canManage
+      ? '<button type="button" data-action="delete-link">Delete this link</button>'
+      : ''}
   `;
   document.body.appendChild(menu);
   // The menu is taller with the pin items - keep it on screen.
@@ -5764,6 +5837,14 @@ function showSheetLinkContextMenu(x, y, link, anchorEl) {
   onAction('copy', () => pinnedDetails.startPaste(link));
   onAction('go', () => {
     window.location.href = url;
+  });
+  onAction('delete-link', async () => {
+    try {
+      await api('DELETE', `/api/projects/${projectId}/sheets/${sheetId}/links/${link.id}`);
+      loadSheetLinks(displayedVersionId);
+    } catch (err) {
+      showToast(err.message || "Couldn't delete the link.", 'error');
+    }
   });
 
   menu.querySelector('[data-action="tab"]').addEventListener('click', () => {
@@ -10481,6 +10562,7 @@ async function loadSheetOffline() {
     canvasEl: document.getElementById('pdf-canvas'),
     documents,
     folders,
+    onLinkDrawn: (rect) => openManualLinkPicker(rect),
     onToolChange: (tool) => {
       if (tool !== 'select') {
         clearMeasure();

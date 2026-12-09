@@ -37,6 +37,8 @@ const TOOL_ICONS = {
   // user has aimed it anywhere in particular.
   photo:
     '<svg viewBox="0 0 20 20"><path d="M10 11 L4 2 L16 2 Z" fill="currentColor" fill-opacity="0.45"/><circle cx="10" cy="11" r="2.6" fill="currentColor"/></svg>',
+  link:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>',
 };
 
 const OPEN_DOC_ICON =
@@ -162,6 +164,7 @@ export function initMarkups({
   documents,
   folders,
   onToolChange,
+  onLinkDrawn,
   page,
   getScaleFeetPerInch,
   getRenderScale,
@@ -2004,6 +2007,12 @@ export function initMarkups({
     ...(me.role === 'admin' || me.role === 'editor'
       ? [{ tool: 'photo', icon: TOOL_ICONS.photo, title: 'Photo pin - place, drag to aim, attach a photo now or later' }]
       : []),
+    // Drag a box; the host then asks which drawing it should open. Only the
+    // sheet viewer passes onLinkDrawn, and the server limits creating links
+    // to admin/editor, same as the photo pin above.
+    ...(onLinkDrawn && (me.role === 'admin' || me.role === 'editor')
+      ? [{ tool: 'link', icon: TOOL_ICONS.link, title: 'Link - drag a box, then pick the drawing it opens' }]
+      : []),
   ];
   const toolGrid = document.getElementById('tool-grid');
   for (const def of TOOL_DEFS) {
@@ -2133,9 +2142,10 @@ export function initMarkups({
 
     drawing = { type: activeTool, start: pt };
     previewEl = el(activeTool === 'line' || activeTool === 'arrow' ? 'line' : activeTool.startsWith('cloud') ? 'path' : 'rect');
-    previewEl.setAttribute('stroke', colorInput.value);
-    previewEl.setAttribute('stroke-width', Number(widthInput.value) / currentZoomScale);
-    previewEl.setAttribute('fill', 'none');
+    const isLink = activeTool === 'link';
+    previewEl.setAttribute('stroke', isLink ? '#2563eb' : colorInput.value);
+    previewEl.setAttribute('stroke-width', (isLink ? 2 : Number(widthInput.value)) / currentZoomScale);
+    previewEl.setAttribute('fill', isLink ? 'rgba(37, 99, 235, 0.16)' : 'none');
     previewEl.setAttribute('stroke-dasharray', '4 2');
     svgEl.appendChild(previewEl);
   }
@@ -2235,6 +2245,11 @@ export function initMarkups({
         return true;
       }
       geometry = { x: x0 / w, y: y0 / h, w: bw / w, h: bh / h };
+    }
+    if (type === 'link') {
+      activateTool('select');
+      if (onLinkDrawn) onLinkDrawn(geometry);
+      return true;
     }
     if (type === 'textbox') {
       activateTool('select');
