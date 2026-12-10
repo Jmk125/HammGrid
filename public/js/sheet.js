@@ -2934,6 +2934,7 @@ let snapToPointsEnabled = false; // bottom toolbar toggle - snaps placement to n
 let spacedCountOn = false;
 let spacedCountFeet = null; // null until a usable spacing has been typed
 let spacedCountBothEnds = false; // off: one per space (lockers). on: also the far end (posts)
+let spacedCountContinuous = false; // off: each line is its own run. on: keep clicking, spacing carries round corners
 const SPACED_COUNT_MAX = 500; // a mistyped spacing (1" for 1') shouldn't post thousands
 
 // Set while the take-offs pane is popped out into its own floating window
@@ -5085,34 +5086,51 @@ function spacedCountActive() {
   return takeoffTool === 'count' && spacedCountOn;
 }
 
-// Where the counts land on a line from a to b. The number of spaces is rounded
-// to the nearest whole one, so a 30' bank drawn an inch short still gets 30.
-// Default: one in the middle of each space. Both ends: one on each division.
-// `total` is the true number; `points` stops at the cap.
-function spacedCountPoints(a, b) {
-  const length = Math.hypot(b.x - a.x, b.y - a.y);
-  const feetPerPixel = pixelsToFeet(1, effectiveScaleFeetPerInch([a, b]));
-  const step = spacedCountFeet / feetPerPixel;
+// Where the counts land along a path (a straight line, a traced curve, or a
+// continuous run of both). The number of spaces is rounded to the nearest whole
+// one, so a 30' bank drawn an inch short still gets 30. Default: one in the
+// middle of each space. Both ends: one on each division. Spacing is measured
+// along the path, so it carries round corners. `total` is the true number;
+// `points` stops at the cap.
+function spacedCountPoints(path) {
+  const segments = [];
+  let length = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const size = Math.hypot(b.x - a.x, b.y - a.y);
+    if (!size) continue;
+    segments.push({ a, b, start: length, size });
+    length += size;
+  }
+  if (!segments.length) return { total: 0, points: [] };
+  const step = spacedCountFeet / pixelsToFeet(1, effectiveScaleFeetPerInch(path));
   const spaces = step > 0 ? Math.round(length / step) : 0;
   if (!spaces) return { total: 0, points: [] };
-  const total = spacedCountBothEnds ? spaces + 1 : spaces;
+  let total = spacedCountBothEnds ? spaces + 1 : spaces;
+  // A run that closes on itself would put two counts on the same spot.
+  const first = path[0];
+  const last = path[path.length - 1];
+  if (spacedCountBothEnds && spaces > 1 && Math.hypot(last.x - first.x, last.y - first.y) < step / 2) total -= 1;
   const offset = spacedCountBothEnds ? 0 : 0.5;
-  const ux = (b.x - a.x) / length;
-  const uy = (b.y - a.y) / length;
+  let s = 0;
   const points = Array.from({ length: Math.min(total, SPACED_COUNT_MAX) }, (_, i) => {
     const d = (i + offset) * step;
-    return { x: a.x + ux * d, y: a.y + uy * d };
+    while (s < segments.length - 1 && d > segments[s].start + segments[s].size) s++;
+    const { a, b, start, size } = segments[s];
+    const t = (d - start) / size; // past 1 only on the last segment, when rounding up
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
   });
   return { total, points };
 }
 
-// Second end of the line: save every count as one undo step. A line too short
-// to hold one (a double-click, a shaky tap) keeps the start point instead.
-async function finishSpacedCount(end) {
-  const { total, points } = spacedCountPoints(takeoffPoints[0], end);
+// The path is done: save every count as one undo step. One too short to hold a
+// count (a double-click, a shaky tap) leaves the draft as it was.
+async function finishSpacedCount(path) {
+  const { total, points } = spacedCountPoints(path);
   if (!total) return;
   if (total > SPACED_COUNT_MAX) {
-    showToast(`That line would place ${total} counts (limit ${SPACED_COUNT_MAX}). Check the spacing.`, 'error');
+    showToast(`That run would place ${total} counts (limit ${SPACED_COUNT_MAX}). Check the spacing.`, 'error');
     return;
   }
   const itemIds = [activeTakeoffItemId, ...multiSelectExtraItemIds];
@@ -5140,24 +5158,27 @@ async function finishSpacedCount(end) {
 function redrawSpacedCount(g, livePt) {
   const qtyEl = document.getElementById('takeoff-item-actions-live-qty');
   const start = takeoffPoints[0];
-  const line = start && livePt ? spacedCountPoints(start, livePt) : null;
-  if (qtyEl) qtyEl.textContent = line ? `${line.total} EA` : '';
+  let path = takeoffPoints;
+  if (start && livePt) {
+    const from = takeoffPoints[takeoffPoints.length - 1];
+    path = [...takeoffPoints, ...(arcThroughPoint ? arcPointsThrough(from, arcThroughPoint, livePt) : [livePt])];
+  }
+  const run = path.length > 1 ? spacedCountPoints(path) : null;
+  if (qtyEl) qtyEl.textContent = run ? `${run.total} EA` : '';
   updateUndoButtons();
   if (!start) return;
 
   const scale = zoomPan ? zoomPan.state.scale : 1;
   const item = getActiveTakeoffItem();
   const color = item ? item.color : '#f59e0b';
-  if (livePt) {
-    const path = measureSvgNs('line');
-    path.setAttribute('x1', start.x);
-    path.setAttribute('y1', start.y);
-    path.setAttribute('x2', livePt.x);
-    path.setAttribute('y2', livePt.y);
-    path.setAttribute('stroke', color);
-    path.setAttribute('stroke-width', 2 / scale);
-    path.setAttribute('stroke-dasharray', `${5 / scale} ${3 / scale}`);
-    g.appendChild(path);
+  if (path.length > 1) {
+    const line = measureSvgNs('polyline');
+    line.setAttribute('points', path.map((p) => `${p.x},${p.y}`).join(' '));
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', color);
+    line.setAttribute('stroke-width', 2 / scale);
+    line.setAttribute('stroke-dasharray', `${5 / scale} ${3 / scale}`);
+    g.appendChild(line);
   }
   const dot = measureSvgNs('circle');
   dot.setAttribute('cx', start.x);
@@ -5165,7 +5186,7 @@ function redrawSpacedCount(g, livePt) {
   dot.setAttribute('r', 4 / scale);
   dot.setAttribute('fill', color);
   g.appendChild(dot);
-  for (const p of line ? line.points : []) {
+  for (const p of run ? run.points : []) {
     const marker = drawTakeoffShapeMarker(p, (item && item.shape) || 'square', color, scale);
     marker.setAttribute('fill-opacity', '0.6');
     g.appendChild(marker);
@@ -5190,6 +5211,7 @@ function setSpacedCount(on) {
     input.value = saved ? saved.text : '';
     readSpacingInput();
     spacedCountBothEnds = !!(saved && saved.bothEnds);
+    spacedCountContinuous = false;
   }
   clearTakeoffDraft();
   updateTakeoffToolbar();
@@ -5224,6 +5246,13 @@ function setupSpacedCountControls() {
   input.addEventListener('keydown', (e) => {
     e.stopPropagation(); // typing here isn't a drawing shortcut
     if (e.key === 'Enter' || e.key === 'Escape') input.blur();
+  });
+  const continuousBox = document.getElementById('takeoff-spaced-continuous-checkbox');
+  continuousBox.addEventListener('change', () => {
+    continuousBox.blur();
+    spacedCountContinuous = continuousBox.checked;
+    clearTakeoffDraft();
+    updateTakeoffToolbar();
   });
   const endsBox = document.getElementById('takeoff-spaced-ends-checkbox');
   endsBox.addEventListener('change', () => {
@@ -7696,6 +7725,7 @@ function stopTakeoff() {
 }
 
 function commitTakeoffDraft() {
+  if (spacedCountActive() && takeoffPoints.length >= 2) finishSpacedCount([...takeoffPoints]);
   if (!takeoffTool || takeoffTool === 'count' || takeoffTool === 'assembly-box') return;
   const minPoints = takeoffTool === 'area' ? 3 : 2;
   if (takeoffPoints.length >= minPoints && takeoffPoints.length > continuingSeedPointCount) finishTakeoffInstance();
@@ -8044,8 +8074,15 @@ function setupTakeoffInteraction() {
       }
       if (arcThroughPoint) {
         const start = takeoffPoints[takeoffPoints.length - 1];
-        pushDraftPoints(...arcPointsThrough(start, arcThroughPoint, pt));
+        const arc = arcPointsThrough(start, arcThroughPoint, pt);
         arcThroughPoint = null;
+        // A segmented spaced count along a curve is done the moment the curve is.
+        if (spacedCountActive() && !spacedCountContinuous) {
+          redrawTakeoff();
+          finishSpacedCount([...takeoffPoints, ...arc]);
+          return;
+        }
+        pushDraftPoints(...arc);
         redrawTakeoff();
         // A curved "linear" take-off is still just a start and an end -
         // the arc supplies both in one motion, so finish immediately,
@@ -8054,18 +8091,33 @@ function setupTakeoffInteraction() {
         return;
       }
 
-      // Spaced line: first click (or the press that starts a drag) is one end,
-      // this one is the other.
+      // Spaced line: first click (or the press that starts a drag) is one end.
+      // Segmented, the next click is the other. Continuous, clicks keep adding
+      // to the run until a double-click / click on the last point (or Enter).
       if (spacedCountActive()) {
         if (!spacedCountFeet) {
           showToast('Type a spacing first, e.g. 12" or 1\'-3".', 'error');
           document.getElementById('takeoff-spacing-input').focus();
-        } else if (takeoffPoints.length === 0) {
-          pushDraftPoints(pt);
-          redrawTakeoff();
-        } else {
-          finishSpacedCount(computeTakeoffPreviewPoint(getMeasureSvgPoint(e), e));
+          return;
         }
+        if (takeoffPoints.length > 0) pt = computeTakeoffPreviewPoint(getMeasureSvgPoint(e), e);
+        if (takeoffPoints.length > 0 && !spacedCountContinuous) {
+          finishSpacedCount([takeoffPoints[0], pt]);
+          return;
+        }
+        if (takeoffPoints.length >= 2) {
+          const last = takeoffPoints[takeoffPoints.length - 1];
+          const scale = zoomPan ? zoomPan.state.scale : 1;
+          const dist = Math.hypot(pt.x - last.x, pt.y - last.y);
+          const isDoubleClick = Date.now() - takeoffLastPointClickTime < 400 && dist < 40 / scale;
+          if (dist < 6 / scale || isDoubleClick) {
+            finishSpacedCount([...takeoffPoints]);
+            return;
+          }
+        }
+        takeoffLastPointClickTime = Date.now();
+        pushDraftPoints(pt);
+        redrawTakeoff();
         return;
       }
 
@@ -8264,8 +8316,11 @@ function setupTakeoffInteraction() {
     // do there - but a linear instance being extended via "Continue Item"
     // behaves like perimeter/area (accumulates points), so Enter should
     // still finish it same as those.
-    if (e.key === 'Enter' && takeoffTool && (takeoffTool !== 'linear' || continuingInstanceId) && takeoffPoints.length >= 3)
+    if (e.key === 'Enter' && spacedCountActive()) {
+      if (takeoffPoints.length >= 2) finishSpacedCount([...takeoffPoints]);
+    } else if (e.key === 'Enter' && takeoffTool && (takeoffTool !== 'linear' || continuingInstanceId) && takeoffPoints.length >= 3) {
       finishTakeoffInstance();
+    }
 
     // P/B switch between Point-to-point and Box, mirroring the segmented
     // control in the bottom toolbar - which only exists for Area, so the keys
@@ -8287,10 +8342,10 @@ function setupTakeoffInteraction() {
     if ((e.key === 'a' || e.key === 'A') && takeoffTool) {
       const tag = (document.activeElement && document.activeElement.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA') return; // don't hijack typing elsewhere
-      // Arcs need a real "from" point already placed, don't apply to count
-      // (no multi-point draft to curve), and box mode already has its own
+      // Arcs need a real "from" point already placed, don't apply to one-click
+      // counts (nothing to curve - spaced-line counts do), and box mode already has its own
       // 2-click shortcut for the one shape it draws (a rectangle).
-      if (takeoffTool === 'count') return;
+      if (takeoffTool === 'count' && !spacedCountActive()) return;
       if (takeoffPlacementMode === 'box' && takeoffTool === 'area' && !continuingInstanceId) return;
       if (takeoffPoints.length === 0) return;
       e.preventDefault();
@@ -8341,9 +8396,8 @@ function setupTakeoffInteraction() {
         awaitingArcThrough = false;
         redrawTakeoff();
       } else if (spacedCountActive()) {
-        // Drop a half-drawn line, otherwise undo the whole last run.
-        if (takeoffPoints.length > 0) clearTakeoffDraft();
-        else undoTakeoff();
+        // Take back the last click of a draft, otherwise undo the whole last run.
+        if (!undoDraftStep()) undoTakeoff();
       } else if (takeoffTool === 'count') {
         undoLastTakeoffPlacement(); // no draft points to pop - undo the last submitted count instance instead
       } else if (takeoffPoints.length > 0) {
@@ -10383,6 +10437,7 @@ function updateTakeoffToolbar() {
     document.getElementById(checkboxId).checked = checked;
   };
   setChip('takeoff-spaced-chip', 'takeoff-spaced-checkbox', spacedCountOn, takeoffTool === 'count');
+  setChip('takeoff-spaced-continuous-chip', 'takeoff-spaced-continuous-checkbox', spacedCountContinuous, spacedCountActive());
   setChip('takeoff-spaced-ends-chip', 'takeoff-spaced-ends-checkbox', spacedCountBothEnds, spacedCountActive());
   document.getElementById('takeoff-spacing-field').style.display = spacedCountActive() ? '' : 'none';
   // Box/brush point-select only means something while click-to-edit is
