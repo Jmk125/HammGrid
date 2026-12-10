@@ -555,6 +555,8 @@ tr.ignored td { opacity: 0.5; }
 #takeoff-toolbar .takeoff-item-actions-name { flex: 0 1 auto; max-width: 320px; }
 #takeoff-toolbar .chip-toggle { padding: 4px 12px; }
 #takeoff-toolbar button { padding-top: 4px; padding-bottom: 4px; }
+#takeoff-toolbar .takeoff-spacing-field { display: flex; align-items: center; gap: 6px; margin: 0; color: #fff; font-size: 13px; }
+#takeoff-toolbar .takeoff-spacing-field input { width: 110px; margin: 0; padding: 3px 8px; }
 .selection-bar button { border-color: rgba(255,255,255,0.35); background: transparent; color: #fff; }
 .selection-bar button.primary { background: var(--accent); border-color: var(--accent); }
 .selection-bar button:hover:not(:disabled):not(.primary) { background: rgba(255,255,255,0.1); }

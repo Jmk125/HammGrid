@@ -1,5 +1,5 @@
 import * as pdfjsLib from '/vendor/pdfjs/pdf.min.mjs';
-import { initMarkups } from '/js/markups.js';
+import { initMarkups, parseFeetInches } from '/js/markups.js';
 import {
   getCachedAsset,
   getCachedSheets,
@@ -2929,6 +2929,12 @@ let takeoffPlacementMode = 'points'; // 'points' | 'box' - box mode is a 2-click
 let axisLockPinned = false; // when true, angle-snap is on by default and Shift temporarily *disables* it (inverted from the normal hold-to-snap)
 let takeoffSearchTerm = ''; // filters the pane's item list - a job can easily have hundreds of items
 let snapToPointsEnabled = false; // bottom toolbar toggle - snaps placement to nearby existing points, screen-distance based
+// "Spaced line" (bottom toolbar, count placement only): draw a line and get one
+// count every `spacing` along it - a bank of lockers in one drag.
+let spacedCountOn = false;
+let spacedCountFeet = null; // null until a usable spacing has been typed
+let spacedCountBothEnds = false; // off: one per space (lockers). on: also the far end (posts)
+const SPACED_COUNT_MAX = 500; // a mistyped spacing (1" for 1') shouldn't post thousands
 
 // Set while the take-offs pane is popped out into its own floating window
 // (see openTakeoffPopout below) - the pane's actual DOM subtree moves into
@@ -5074,9 +5080,167 @@ function findNearbyTakeoffSnapPoint(pt) {
   return best;
 }
 
+// ---------- Spaced-line counts ----------
+function spacedCountActive() {
+  return takeoffTool === 'count' && spacedCountOn;
+}
+
+// Where the counts land on a line from a to b. The number of spaces is rounded
+// to the nearest whole one, so a 30' bank drawn an inch short still gets 30.
+// Default: one in the middle of each space. Both ends: one on each division.
+// `total` is the true number; `points` stops at the cap.
+function spacedCountPoints(a, b) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const feetPerPixel = pixelsToFeet(1, effectiveScaleFeetPerInch([a, b]));
+  const step = spacedCountFeet / feetPerPixel;
+  const spaces = step > 0 ? Math.round(length / step) : 0;
+  if (!spaces) return { total: 0, points: [] };
+  const total = spacedCountBothEnds ? spaces + 1 : spaces;
+  const offset = spacedCountBothEnds ? 0 : 0.5;
+  const ux = (b.x - a.x) / length;
+  const uy = (b.y - a.y) / length;
+  const points = Array.from({ length: Math.min(total, SPACED_COUNT_MAX) }, (_, i) => {
+    const d = (i + offset) * step;
+    return { x: a.x + ux * d, y: a.y + uy * d };
+  });
+  return { total, points };
+}
+
+// Second end of the line: save every count as one undo step. A line too short
+// to hold one (a double-click, a shaky tap) keeps the start point instead.
+async function finishSpacedCount(end) {
+  const { total, points } = spacedCountPoints(takeoffPoints[0], end);
+  if (!total) return;
+  if (total > SPACED_COUNT_MAX) {
+    showToast(`That line would place ${total} counts (limit ${SPACED_COUNT_MAX}). Check the spacing.`, 'error');
+    return;
+  }
+  const itemIds = [activeTakeoffItemId, ...multiSelectExtraItemIds];
+  clearTakeoffDraft();
+  lastPlacedInstanceId = null;
+  try {
+    await inUndoStep(null, (step) =>
+      allSaved(
+        itemIds.flatMap((itemId) =>
+          points.map((p) =>
+            postTakeoffInstance(step, { item_id: itemId, geometry: { points: [p] }, quantity: 1, perimeter: null })
+          )
+        )
+      )
+    );
+    showToast(`Placed ${total} count${total === 1 ? '' : 's'}${itemIds.length > 1 ? ` on ${itemIds.length} items` : ''}.`, 'success');
+  } catch (err) {
+    showToast(`Failed to save take-off: ${err.message}`, 'error');
+  }
+  // Reload even after a failure - some of the run may have saved.
+  await Promise.all([loadSheetTakeoffInstances(), loadTakeoffItems()]);
+  renderTakeoffPane();
+}
+
+function redrawSpacedCount(g, livePt) {
+  const qtyEl = document.getElementById('takeoff-item-actions-live-qty');
+  const start = takeoffPoints[0];
+  const line = start && livePt ? spacedCountPoints(start, livePt) : null;
+  if (qtyEl) qtyEl.textContent = line ? `${line.total} EA` : '';
+  updateUndoButtons();
+  if (!start) return;
+
+  const scale = zoomPan ? zoomPan.state.scale : 1;
+  const item = getActiveTakeoffItem();
+  const color = item ? item.color : '#f59e0b';
+  if (livePt) {
+    const path = measureSvgNs('line');
+    path.setAttribute('x1', start.x);
+    path.setAttribute('y1', start.y);
+    path.setAttribute('x2', livePt.x);
+    path.setAttribute('y2', livePt.y);
+    path.setAttribute('stroke', color);
+    path.setAttribute('stroke-width', 2 / scale);
+    path.setAttribute('stroke-dasharray', `${5 / scale} ${3 / scale}`);
+    g.appendChild(path);
+  }
+  const dot = measureSvgNs('circle');
+  dot.setAttribute('cx', start.x);
+  dot.setAttribute('cy', start.y);
+  dot.setAttribute('r', 4 / scale);
+  dot.setAttribute('fill', color);
+  g.appendChild(dot);
+  for (const p of line ? line.points : []) {
+    const marker = drawTakeoffShapeMarker(p, (item && item.shape) || 'square', color, scale);
+    marker.setAttribute('fill-opacity', '0.6');
+    g.appendChild(marker);
+  }
+}
+
+function spacedCountStorageKey() {
+  return `takeoffSpacing:${activeTakeoffItemId}`;
+}
+
+// Turning it on brings back the spacing last used for this item.
+function setSpacedCount(on) {
+  spacedCountOn = on;
+  if (on) {
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(spacedCountStorageKey()) || 'null');
+    } catch (err) {
+      // unreadable - start blank
+    }
+    const input = document.getElementById('takeoff-spacing-input');
+    input.value = saved ? saved.text : '';
+    readSpacingInput();
+    spacedCountBothEnds = !!(saved && saved.bothEnds);
+  }
+  clearTakeoffDraft();
+  updateTakeoffToolbar();
+  if (on && !spacedCountFeet) document.getElementById('takeoff-spacing-input').focus();
+}
+
+function readSpacingInput() {
+  const feet = parseFeetInches(document.getElementById('takeoff-spacing-input').value);
+  spacedCountFeet = feet > 0 ? feet : null;
+}
+
+function saveSpacedCount() {
+  if (!spacedCountFeet) return;
+  const text = document.getElementById('takeoff-spacing-input').value.trim();
+  localStorage.setItem(spacedCountStorageKey(), JSON.stringify({ text, bothEnds: spacedCountBothEnds }));
+}
+
+function setupSpacedCountControls() {
+  const onBox = document.getElementById('takeoff-spaced-checkbox');
+  onBox.addEventListener('change', () => {
+    onBox.blur(); // a focused input would swallow Backspace
+    setSpacedCount(onBox.checked);
+  });
+  const input = document.getElementById('takeoff-spacing-input');
+  input.addEventListener('input', readSpacingInput);
+  input.addEventListener('change', () => {
+    // A bare number means feet everywhere in the app - show the mark so a
+    // "12" meant as inches is obvious.
+    if (/^\d+(\.\d+)?$/.test(input.value.trim())) input.value = `${input.value.trim()}'`;
+    saveSpacedCount();
+  });
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // typing here isn't a drawing shortcut
+    if (e.key === 'Enter' || e.key === 'Escape') input.blur();
+  });
+  const endsBox = document.getElementById('takeoff-spaced-ends-checkbox');
+  endsBox.addEventListener('change', () => {
+    endsBox.blur();
+    spacedCountBothEnds = endsBox.checked;
+    saveSpacedCount();
+    updateTakeoffToolbar();
+  });
+}
+
 function redrawTakeoff(livePt) {
   const g = ensureTakeoffDraftLayer();
   g.innerHTML = '';
+  if (spacedCountActive()) {
+    redrawSpacedCount(g, livePt);
+    return;
+  }
 
   // Box mode: after the first corner is placed, preview the rectangle the
   // second click would generate instead of a straight diagonal line.
@@ -7038,6 +7202,7 @@ function activateTakeoffItem(item) {
   takeoffTool = item.type;
   activeTakeoffItemId = item.id;
   selectedTakeoffItemId = item.id;
+  spacedCountOn = false; // spacing belongs to the item it was typed for
   multiSelectExtraItemIds = new Set();
   multiSelectExtraAssemblyIds = new Set();
   lastPlacedInstanceId = null;
@@ -7559,6 +7724,7 @@ function deactivateTakeoff() {
   continuingSeedPointCount = 0;
   subtractingIntoInstanceId = null;
   takeoffOmit = null; // never carry a silent "cut things out" setting into the next item
+  spacedCountOn = false;
   clearTakeoffDraft();
   localStorage.removeItem(takeoffStorageKey());
   takeoffDoc().querySelectorAll('#takeoff-tool-grid .tool-btn').forEach((b) => b.classList.remove('active'));
@@ -7888,6 +8054,21 @@ function setupTakeoffInteraction() {
         return;
       }
 
+      // Spaced line: first click (or the press that starts a drag) is one end,
+      // this one is the other.
+      if (spacedCountActive()) {
+        if (!spacedCountFeet) {
+          showToast('Type a spacing first, e.g. 12" or 1\'-3".', 'error');
+          document.getElementById('takeoff-spacing-input').focus();
+        } else if (takeoffPoints.length === 0) {
+          pushDraftPoints(pt);
+          redrawTakeoff();
+        } else {
+          finishSpacedCount(computeTakeoffPreviewPoint(getMeasureSvgPoint(e), e));
+        }
+        return;
+      }
+
       // One click = one instance (quantity always 1) - no multi-point draft,
       // stays armed immediately for the next count.
       if (takeoffTool === 'count') {
@@ -7985,6 +8166,25 @@ function setupTakeoffInteraction() {
     }
     return pt;
   }
+
+  // Press-and-drag for a spaced line: once the mouse moves with the button
+  // down, the press spot becomes the start; the click fired on release ends it.
+  let spacedPress = null;
+  svg.addEventListener('mousedown', (e) => {
+    spacedPress =
+      e.button === 0 && spacedCountActive() && spacedCountFeet && takeoffPoints.length === 0
+        ? { x: e.clientX, y: e.clientY, pt: getMeasureSvgPoint(e) }
+        : null;
+  });
+  window.addEventListener('mouseup', () => {
+    spacedPress = null;
+  });
+  svg.addEventListener('mousemove', (e) => {
+    if (!spacedPress || takeoffPoints.length > 0) return;
+    if (Math.hypot(e.clientX - spacedPress.x, e.clientY - spacedPress.y) <= 6) return;
+    const nearby = snapToPointsEnabled && findNearbyTakeoffSnapPoint(spacedPress.pt);
+    pushDraftPoints(nearby ? { x: nearby.x, y: nearby.y } : spacedPress.pt);
+  });
 
   svg.addEventListener('mousemove', (e) => {
     if (!takeoffTool || takeoffPoints.length === 0) return;
@@ -8140,6 +8340,10 @@ function setupTakeoffInteraction() {
       } else if (awaitingArcThrough) {
         awaitingArcThrough = false;
         redrawTakeoff();
+      } else if (spacedCountActive()) {
+        // Drop a half-drawn line, otherwise undo the whole last run.
+        if (takeoffPoints.length > 0) clearTakeoffDraft();
+        else undoTakeoff();
       } else if (takeoffTool === 'count') {
         undoLastTakeoffPlacement(); // no draft points to pop - undo the last submitted count instance instead
       } else if (takeoffPoints.length > 0) {
@@ -10117,6 +10321,7 @@ function setupTakeoffToolbar() {
   });
 
   document.getElementById('takeoff-omit-btn').addEventListener('click', openTakeoffOmitModal);
+  setupSpacedCountControls();
 
   const axisLockInput = document.getElementById('takeoff-axis-lock-checkbox');
   axisLockInput.addEventListener('change', () => {
@@ -10168,8 +10373,18 @@ function updateTakeoffToolbar() {
   // item-actions-only cases (a merely-selected item, an armed count item,
   // editing an existing instance's points) so the bar doesn't show
   // controls that don't apply to what's actually happening.
-  document.getElementById('takeoff-axis-lock-chip').style.display = placementActive ? '' : 'none';
-  document.getElementById('takeoff-snap-points-chip').style.display = placementActive ? '' : 'none';
+  const tracingLine = placementActive || spacedCountActive();
+  document.getElementById('takeoff-axis-lock-chip').style.display = tracingLine ? '' : 'none';
+  document.getElementById('takeoff-snap-points-chip').style.display = tracingLine ? '' : 'none';
+  const setChip = (chipId, checkboxId, checked, shown) => {
+    const chip = document.getElementById(chipId);
+    chip.style.display = shown ? '' : 'none';
+    chip.classList.toggle('checked', checked);
+    document.getElementById(checkboxId).checked = checked;
+  };
+  setChip('takeoff-spaced-chip', 'takeoff-spaced-checkbox', spacedCountOn, takeoffTool === 'count');
+  setChip('takeoff-spaced-ends-chip', 'takeoff-spaced-ends-checkbox', spacedCountBothEnds, spacedCountActive());
+  document.getElementById('takeoff-spacing-field').style.display = spacedCountActive() ? '' : 'none';
   // Box/brush point-select only means something while click-to-edit is
   // active (editingInstance set) - mutually exclusive with placementActive,
   // since the committed-instances layer that's clickable to enter edit mode
