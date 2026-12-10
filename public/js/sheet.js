@@ -5643,6 +5643,9 @@ function selectAllTakeoffInstancesOfItem(itemId) {
 
 function showTakeoffContextMenu(x, y, instance, withCopy = false) {
   hideTakeoffContextMenu();
+  // The other pieces of a multi-selection are plain shapes, not the edit
+  // overlay, but right-clicking one should offer the same copy actions.
+  if (extraSelectedInstanceIds.has(instance.id)) withCopy = true;
   const menu = document.createElement('div');
   menu.id = 'takeoff-context-menu';
   menu.style.left = `${x}px`;
@@ -6010,6 +6013,10 @@ function enterTakeoffEditMode(instance) {
   if (editingInstance && editingInstance.id === instance.id) return;
   extraSelectedInstanceIds.clear();
   if (freezeArmed) disarmFreezePane();
+  // The clicked shape's item becomes the selected one, so the bottom bar's
+  // Start can't arm whatever was selected (or last stopped) before this click.
+  selectedTakeoffItemId = instance.item_id;
+  selectedAssemblyId = null;
   // Deep-ish copy of geometry so live drag edits don't mutate the shared
   // sheetTakeoffInstances array until they're actually persisted.
   editingInstance = {
@@ -6785,22 +6792,64 @@ function showCopySelectionContextMenu(x, y) {
   }, 0);
 }
 
-// Creates a whole new item (+ one instance on this sheet) from the points
-// currently selected in edit mode - a fast way to reuse a shape you've
+// What "Copy selection" copies: one {points, holes} per selected piece. The
+// edited piece contributes just its selected points; Ctrl+clicked or
+// "Select all" pieces come along whole.
+function getCopySelectionShapes() {
+  if (!editingInstance) return [];
+  const selected = getSelectedEditPoints();
+  if (extraSelectedInstanceIds.size === 0) return [{ points: selected, holes: [] }];
+  const whole = (inst) => ({
+    points: inst.geometry.points.map((p) => ({ ...p })),
+    holes: (inst.geometry.holes || []).map((h) => h.map((p) => ({ ...p }))),
+  });
+  const totalPoints = takeoffEditRings().reduce((n, [, pts]) => n + pts.length, 0);
+  const shapes = [];
+  if (selected.length === totalPoints) shapes.push(whole(editingInstance));
+  else if (selected.length) shapes.push({ points: selected, holes: [] });
+  for (const inst of sheetTakeoffInstances) {
+    if (extraSelectedInstanceIds.has(inst.id)) shapes.push(whole(inst));
+  }
+  return shapes;
+}
+
+// Adds one instance per shape to `item`, all as a single undo step. Shapes
+// with too few points for the item's type are skipped.
+async function postCopiedShapes(item, shapes) {
+  const usable = shapes.filter((s) => s.points.length >= minTakeoffPoints(item.type));
+  await inUndoStep(null, async (step) => {
+    for (const { points, holes } of usable) {
+      const isArea = item.type === 'area';
+      await postTakeoffInstance(step, {
+        item_id: item.id,
+        geometry: isArea && holes.length ? { points, holes } : { points },
+        quantity: isArea ? netAreaFeet(points, holes) : polylineLengthFeet(points),
+        perimeter: isArea ? polygonPerimeterFeet(points) : null,
+      });
+    }
+  });
+}
+
+function describeCopySelection(shapes) {
+  return shapes.length > 1 ? `these ${shapes.length} selected pieces` : `these ${shapes[0].points.length} selected points`;
+}
+
+// Creates a whole new item (+ one instance per selected piece on this sheet)
+// from what's currently selected in edit mode - a fast way to reuse a shape you've
 // already traced for one item as the starting point for a different one,
 // instead of tracing the same edge twice. Deliberately minimal (name/type/
 // color only, no properties/formula, and no folder picker - it just lands in
 // the remembered default folder) - the new item can be edited normally
 // afterward if it needs those.
 function openCopySelectionModal() {
-  const points = getSelectedEditPoints();
-  if (points.length < 2) {
+  const shapes = getCopySelectionShapes().filter((s) => s.points.length >= 2);
+  if (shapes.length === 0) {
     showToast('Select at least 2 points to copy.', 'error');
     return;
   }
   openModal(`
     <h2>Copy selection to new item</h2>
-    <p class="muted">Creates a new take-off item from these ${points.length} selected points, placed as a new instance on this sheet.</p>
+    <p class="muted">Creates a new take-off item from ${describeCopySelection(shapes)}, placed on this sheet.</p>
     <div class="field">
       <label>Name</label>
       <input id="copy-item-name" autocomplete="off" placeholder="e.g. Concrete Curb">
@@ -6835,7 +6884,7 @@ function openCopySelectionModal() {
       errEl.style.display = 'block';
       return;
     }
-    if (type === 'area' && points.length < 3) {
+    if (type === 'area' && !shapes.some((s) => s.points.length >= 3)) {
       errEl.textContent = 'Area needs at least 3 points.';
       errEl.style.display = 'block';
       return;
@@ -6849,9 +6898,7 @@ function openCopySelectionModal() {
         color,
         folder_id: defaultTakeoffFolderId(),
       });
-      const quantity = type === 'area' ? polygonAreaFeet(points) : polylineLengthFeet(points);
-      const perimeter = type === 'area' ? polygonPerimeterFeet(points) : null;
-      await inUndoStep(null, (step) => postTakeoffInstance(step, { item_id: item.id, geometry: { points }, quantity, perimeter }));
+      await postCopiedShapes(item, shapes);
       closeModal();
       showToast(`Created "${name}" from the selection.`, 'success');
       await Promise.all([loadTakeoffItems(), loadSheetTakeoffInstances()]);
@@ -6873,16 +6920,17 @@ function openCopySelectionModal() {
 // same validation openCopySelectionModal applies when the type is fixed by
 // the picked item instead of a dropdown.
 function openCopySelectionToExistingModal() {
-  const points = getSelectedEditPoints();
-  if (points.length < 2) {
+  const shapes = getCopySelectionShapes().filter((s) => s.points.length >= 2);
+  if (shapes.length === 0) {
     showToast('Select at least 2 points to copy.', 'error');
     return;
   }
-  const candidates = takeoffItems.filter((i) => i.type !== 'count' && (points.length >= 3 || i.type !== 'area'));
+  const canBeArea = shapes.some((s) => s.points.length >= 3);
+  const candidates = takeoffItems.filter((i) => i.type !== 'count' && (canBeArea || i.type !== 'area'));
 
   openModal(`
     <h2>Copy selection to existing item</h2>
-    <p class="muted">Adds a new instance from these ${points.length} selected points to an item that already exists.</p>
+    <p class="muted">Adds ${describeCopySelection(shapes)} to an item that already exists.</p>
     <input type="text" id="copy-existing-search" placeholder="Search take-offs..." autocomplete="off" style="width:100%;">
     <div class="takeoff-template-picker-list" id="copy-existing-list"></div>
     <div class="modal-actions">
@@ -6916,9 +6964,7 @@ function openCopySelectionToExistingModal() {
         const item = candidates.find((i) => i.id === Number(row.dataset.id));
         row.disabled = true;
         try {
-          const quantity = item.type === 'area' ? polygonAreaFeet(points) : polylineLengthFeet(points);
-          const perimeter = item.type === 'area' ? polygonPerimeterFeet(points) : null;
-          await inUndoStep(null, (step) => postTakeoffInstance(step, { item_id: item.id, geometry: { points }, quantity, perimeter }));
+          await postCopiedShapes(item, shapes);
           closeModal();
           showToast(`Added to "${item.name}".`, 'success');
           await Promise.all([loadTakeoffItems(), loadSheetTakeoffInstances()]);
