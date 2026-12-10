@@ -86,7 +86,7 @@ function formatFeetInches(feetDecimal) {
 // "8' 6"", "8ft 6in", plain decimal feet ("8.5"), or bare inches ("102"").
 // Returns decimal feet, or null if the text doesn't parse as a length at
 // all (the caller leaves the field alone rather than silently zeroing it).
-function parseFeetInches(str) {
+export function parseFeetInches(str) {
   const s = String(str || '').trim();
   if (!s) return null;
   if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s);

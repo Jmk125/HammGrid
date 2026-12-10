@@ -173,6 +173,16 @@
       <button type="button" data-mode="box" title="Box (shortcut: B)">Box</button>
     </div>
     <button type="button" id="takeoff-omit-btn" style="display:none;" title="Automatically cut already-placed area take-offs (windows, doors...) out of the area you trace">Omit</button>
+    <label class="chip-toggle" id="takeoff-spaced-chip" style="display:none;" title="Draw a line and place a count at every interval along it">
+      <input type="checkbox" id="takeoff-spaced-checkbox"><span class="dot"></span>Spaced line
+    </label>
+    <label class="takeoff-spacing-field" id="takeoff-spacing-field" style="display:none;">
+      Spacing
+      <input type="text" id="takeoff-spacing-input" placeholder="e.g. 12&quot; or 1'-3&quot;" autocomplete="off">
+    </label>
+    <label class="chip-toggle" id="takeoff-spaced-ends-chip" style="display:none;" title="Off: one count in each space (lockers, stalls). On: a count at both ends of the line too (posts, bollards).">
+      <input type="checkbox" id="takeoff-spaced-ends-checkbox"><span class="dot"></span>Count both ends
+    </label>
     <label class="chip-toggle" id="takeoff-axis-lock-chip">
       <input type="checkbox" id="takeoff-axis-lock-checkbox"><span class="dot"></span>Lock axes
     </label>
