@@ -29,6 +29,9 @@ build-order rationale.
   `pytesseract` just calls out to it). On Windows, install it separately and
   either add it to `PATH` or point `TESSERACT_PATH` (below) at the `.exe`.
   On Debian/Ubuntu/Raspberry Pi OS: `apt install tesseract-ocr`.
+  (The production server keeps a local copy in a `tesseract/` folder next to
+  the app. That folder is gitignored and is **not** in this repo, so a fresh
+  clone must install Tesseract itself.)
 
 Poppler is **not** required - PyMuPDF handles all PDF rasterization.
 

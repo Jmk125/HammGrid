@@ -10,3 +10,7 @@ __pycache__/
 # TLS_KEY_PATH/TLS_CERT_PATH if it's ever regenerated under a different name.
 *.pem
 mkcert*.exe
+
+# Local Windows Tesseract OCR install (binaries/DLLs/language data). Install it
+# separately per the README; don't commit it.
+tesseract/

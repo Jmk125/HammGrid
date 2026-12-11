@@ -184,3 +184,29 @@ Contractors are never users; they are share links.
 - Pi is RAM-constrained — keep the processing pipeline sequential/queue-based, not
   parallel, and consider running heavy ingest jobs on the Windows box if the Pi
   struggles with 400-sheet bursts.
+
+## Working on the live server (cad20-0713)
+
+This folder (`C:\Users\hc.32\Documents\hamm-grid`) is the **production server and the
+source of truth** for the code. Edits are made here directly, then committed and
+pushed to GitHub, which is the code backup (code only: `.gitignore` keeps out
+`data/`, `.env` and the certs). The old laptop → GitHub → copy-to-server loop is
+retired; if the laptop copy (`drawing-app`) is ever used again, `git pull` first.
+
+Rules for any Claude session working here:
+
+- **Never modify, move or delete anything in `data/`** (the SQLite DB and every
+  project's PDFs, thumbnails, documents). Read-only, and only when a task truly
+  needs it. Same for `.env` and the `*.pem` certs.
+- **Before the first code change of a session, ask Joe to run `backup.bat`** and
+  confirm it finished without errors. Backups go to
+  `%USERPROFILE%\Documents\hamm-grid-backups` (DB snapshot per run + incremental
+  copy of `data/`).
+- Schema changes (anything in `src/db/`) must be additive (new tables/columns,
+  defaults for existing rows). No drops, renames or destructive migrations without
+  Joe's explicit go-ahead, and only after a fresh backup.
+- Code changes don't take effect until the server restarts: tell Joe to close the
+  server window and run `start.bat`. If a change requires `npm install`, say so.
+- Keep changes small and reversible. When a change is done and Joe confirms the
+  server runs, commit it with a clear message and push to GitHub. Never `git add`
+  anything under `data/`, `.env` or `*.pem`, and never force-push.
