@@ -51,7 +51,7 @@ const ALLOWED_MAGNIFIER_CORNERS = ['bottom-left', 'bottom-right'];
 const PANE_SECTION_IDS = ['markup', 'reference', 'measure', 'takeoffs'];
 
 router.put('/settings', requireAuth, (req, res) => {
-  const { theme, darkCanvas, magnifierCorner, paneSectionOrder, showTakeoffBadges, showTips } = req.body || {};
+  const { theme, darkCanvas, magnifierCorner, paneSectionOrder, showTakeoffBadges, showTips, takeoffLineWidth } = req.body || {};
   if (
     paneSectionOrder !== undefined &&
     !(Array.isArray(paneSectionOrder) && paneSectionOrder.every((id) => PANE_SECTION_IDS.includes(id)))
@@ -65,6 +65,10 @@ router.put('/settings', requireAuth, (req, res) => {
     return res.status(400).json({ error: `magnifierCorner must be one of: ${ALLOWED_MAGNIFIER_CORNERS.join(', ')}` });
   }
 
+  if (takeoffLineWidth !== undefined && !(Number.isInteger(takeoffLineWidth) && takeoffLineWidth >= 2 && takeoffLineWidth <= 12)) {
+    return res.status(400).json({ error: 'takeoffLineWidth must be a whole number from 2 to 12' });
+  }
+
   const current = req.session.user.settings || {};
   const next = { ...current };
   if (theme !== undefined) next.theme = theme;
@@ -72,6 +76,7 @@ router.put('/settings', requireAuth, (req, res) => {
   if (magnifierCorner !== undefined) next.magnifierCorner = magnifierCorner;
   if (showTakeoffBadges !== undefined) next.showTakeoffBadges = !!showTakeoffBadges;
   if (showTips !== undefined) next.showTips = !!showTips;
+  if (takeoffLineWidth !== undefined) next.takeoffLineWidth = takeoffLineWidth;
   if (paneSectionOrder !== undefined) next.paneSectionOrder = [...new Set(paneSectionOrder)];
 
   db.prepare('UPDATE users SET settings = ? WHERE id = ?').run(JSON.stringify(next), req.session.user.id);

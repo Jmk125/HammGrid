@@ -27,6 +27,15 @@
       <p class="muted">Mark drawings that have take-offs on them with a small symbol on the thumbnail, and add a "Take-offs only" filter to the drawing list. Only applies if you have take-off access.</p>
       <label class="settings-checkbox"><input type="checkbox" id="takeoff-badges-checkbox"> Show take-off indicator on drawings</label>
     </div>
+    <div class="card" id="takeoff-line-card">
+      <h2>Take-off lines</h2>
+      <p class="muted">How thick take-off lines draw on the drawing, including the dashed line while you trace. Thicker is easier to see and to click.</p>
+      <div class="row" style="gap:10px;">
+        <input type="range" id="takeoff-line-width" min="2" max="12" step="1" value="5" style="flex:1;">
+        <span id="takeoff-line-width-value" style="min-width:28px;text-align:right;">5</span>
+      </div>
+      <button type="button" id="takeoff-line-width-reset" style="margin-top:8px;">Reset to default</button>
+    </div>
     <div class="card">
       <h2>Magnifier position (iPad)</h2>
       <p class="muted">While dragging a take-off point or holding to place one, a magnified preview appears in this corner - pick the side your hand isn't covering.</p>

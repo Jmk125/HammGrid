@@ -89,6 +89,17 @@ async function save(patch) {
   document.getElementById('dark-canvas-checkbox').addEventListener('change', (e) => {
     save({ darkCanvas: e.target.checked });
   });
+  const lineInput = document.getElementById('takeoff-line-width');
+  const lineValue = document.getElementById('takeoff-line-width-value');
+  const showLineWidth = (w) => { lineInput.value = w; lineValue.textContent = w; };
+  showLineWidth(Number(settings.takeoffLineWidth) || 5);
+  if (!canTakeoffs) document.getElementById('takeoff-line-card').style.display = 'none';
+  lineInput.addEventListener('input', () => { lineValue.textContent = lineInput.value; });
+  lineInput.addEventListener('change', () => save({ takeoffLineWidth: Number(lineInput.value) }));
+  document.getElementById('takeoff-line-width-reset').addEventListener('click', () => {
+    showLineWidth(5);
+    save({ takeoffLineWidth: 5 });
+  });
   document.querySelectorAll('input[name="magnifierCorner"]').forEach((input) => {
     input.addEventListener('change', () => save({ magnifierCorner: input.value }));
   });
