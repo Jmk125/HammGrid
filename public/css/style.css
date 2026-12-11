@@ -551,6 +551,9 @@ tr.ignored td { opacity: 0.5; }
   padding: 5px 12px;
   box-shadow: 0 -4px 14px rgba(0,0,0,0.25);
 }
+/* Saved totals for the item in the bar, pushed to the right edge so the
+   left side stays uncluttered. */
+#takeoff-toolbar .takeoff-totals-readout { margin-left: auto; display: flex; gap: 14px; font-size: 13px; color: #fff; opacity: 0.9; white-space: nowrap; }
 /* Name must not stretch to fill the strip, or it shoves everything else right. */
 #takeoff-toolbar .takeoff-item-actions-name { flex: 0 1 auto; max-width: 320px; }
 #takeoff-toolbar .chip-toggle { padding: 4px 12px; }

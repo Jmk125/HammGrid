@@ -5869,12 +5869,51 @@ function takeoffItemLikeFromInstance(inst) {
   };
 }
 
+// Saved quantities for one item: on this sheet (and how many pieces make it
+// up) and across the whole project.
+function takeoffItemTotals(itemId) {
+  let sheet = 0;
+  let pieces = 0;
+  for (const i of sheetTakeoffInstances) {
+    if (i.item_id !== itemId) continue;
+    sheet += i.quantity;
+    pieces++;
+  }
+  const item = takeoffItems.find((i) => i.id === itemId);
+  return { sheet, pieces, project: item ? item.total_quantity : null, item };
+}
+
+// Right side of the bottom bar: "Sheet 120 SF | Project 840 SF" for the
+// item shown in it.
+function updateTakeoffTotalsReadout() {
+  const el = document.getElementById('takeoff-totals-readout');
+  if (!el) return;
+  const itemId = currentBarItemId();
+  const totals = itemId && takeoffItemTotals(itemId);
+  if (!totals || !totals.item) {
+    el.style.display = 'none';
+    return;
+  }
+  const part = (label, value) => `<span>${label} <b>${escapeHtml(formatTakeoffQuantity(totals.item, value))}</b></span>`;
+  el.innerHTML = part('Sheet', totals.sheet) + (totals.project != null ? part('Project', totals.project) : '');
+  el.title = 'Saved totals for this item, on this sheet and across the whole project';
+  el.style.display = '';
+}
+
 function showTakeoffTooltip(inst, e) {
   const tooltip = ensureTakeoffTooltip();
   const itemLike = takeoffItemLikeFromInstance(inst);
   const perimeterLine =
     inst.item_type === 'area' && Number.isFinite(inst.perimeter) ? `<br>Perimeter: ${inst.perimeter.toFixed(1)} ft` : '';
-  tooltip.innerHTML = `<b>${escapeHtml(inst.item_name)}</b><br>${escapeHtml(formatTakeoffQuantity(itemLike, inst.quantity))}${perimeterLine}`;
+  // This sheet's total for the item (only worth a line when it's spread over
+  // several pieces) and the whole project's, from the running totals.
+  const totals = takeoffItemTotals(inst.item_id);
+  const sheetLine =
+    totals && totals.pieces > 1
+      ? `<br>This sheet: ${escapeHtml(formatTakeoffQuantity(itemLike, totals.sheet))} (${totals.pieces} pieces)`
+      : '';
+  const projectLine = totals && totals.project != null ? `<br>Project: ${escapeHtml(formatTakeoffQuantity(itemLike, totals.project))}` : '';
+  tooltip.innerHTML = `<b>${escapeHtml(inst.item_name)}</b><br>${escapeHtml(formatTakeoffQuantity(itemLike, inst.quantity))}${perimeterLine}${sheetLine}${projectLine}`;
   tooltip.style.display = 'block';
   positionTakeoffTooltip(e);
 }
@@ -9817,6 +9856,7 @@ async function loadTakeoffItems() {
     // sync instead of leaving the pane on stale in-memory state.
     takeoffItems = await getCachedTakeoffItems(projectId);
   }
+  updateTakeoffTotalsReadout();
 }
 
 async function loadTakeoffAssemblies() {
@@ -9954,6 +9994,7 @@ async function loadSheetTakeoffInstances() {
     sheetTakeoffInstances = await getCachedTakeoffInstancesForSheet(sheetId);
   }
   renderTakeoffInstances();
+  updateTakeoffTotalsReadout();
 }
 
 // Moves the pane's actual #takeoff-pane-body node into a second top-level
@@ -10546,6 +10587,7 @@ function updateTakeoffToolbar() {
   const gotoItemId = currentBarItemId();
   document.getElementById('takeoff-goto-btn').style.display =
     gotoItemId && takeoffItems.some((i) => i.id === gotoItemId) ? '' : 'none';
+  updateTakeoffTotalsReadout();
 }
 
 // Rebuilds the <option> list and re-syncs the selected value from current
