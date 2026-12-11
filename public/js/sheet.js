@@ -3108,6 +3108,22 @@ function savePinnedTakeoffItemIds() {
 // use - see markups.js) rather than raw pixels, so it survives across
 // sessions/render sizes and translates directly into the PDF-point rect the
 // export route needs.
+// Thickness of take-off lines on screen (px), user setting shared by every
+// sheet - thin lines were hard to see and hard to click. Area outlines use a
+// slimmer fraction since the fill already carries them. In-progress dashed
+// lines use the same values so what you draw matches what lands.
+const TAKEOFF_LINE_WIDTH_KEY = 'hammgrid-takeoff-line-width';
+const TAKEOFF_LINE_WIDTH_DEFAULT = 5;
+let takeoffLineWidth = TAKEOFF_LINE_WIDTH_DEFAULT;
+try {
+  const w = parseFloat(localStorage.getItem(TAKEOFF_LINE_WIDTH_KEY));
+  if (w >= 1 && w <= 14) takeoffLineWidth = w;
+} catch (err) {
+  // storage blocked - keep the default
+}
+function takeoffStrokePx(isArea) {
+  return isArea ? Math.max(2, takeoffLineWidth * 0.7) : takeoffLineWidth;
+}
 let takeoffLegendEnabled = false;
 let takeoffLegendRect = { x: 0.68, y: 0.78, w: 0.28, h: 0.18 };
 function takeoffLegendStorageKey() {
@@ -5270,8 +5286,8 @@ function redrawSpacedCount(g, livePt) {
     line.setAttribute('points', path.map((p) => `${p.x},${p.y}`).join(' '));
     line.setAttribute('fill', 'none');
     line.setAttribute('stroke', color);
-    line.setAttribute('stroke-width', 2 / scale);
-    line.setAttribute('stroke-dasharray', `${5 / scale} ${3 / scale}`);
+    line.setAttribute('stroke-width', takeoffStrokePx(false) / scale);
+    line.setAttribute('stroke-dasharray', `${(takeoffStrokePx(false) + 2) / scale} ${(takeoffStrokePx(false) * 0.6 + 1) / scale}`);
     g.appendChild(line);
   }
   const dot = measureSvgNs('circle');
@@ -5440,8 +5456,8 @@ function redrawTakeoff(livePt) {
     poly.setAttribute('fill', 'none');
   }
   poly.setAttribute('stroke', color);
-  poly.setAttribute('stroke-width', 2 / scale);
-  poly.setAttribute('stroke-dasharray', `${5 / scale} ${3 / scale}`);
+  poly.setAttribute('stroke-width', takeoffStrokePx(takeoffTool === 'area') / scale);
+  poly.setAttribute('stroke-dasharray', `${(takeoffStrokePx(false) + 2) / scale} ${(takeoffStrokePx(false) * 0.6 + 1) / scale}`);
   g.appendChild(poly);
 
   for (const p of handlePts) {
@@ -5591,14 +5607,14 @@ function renderTakeoffInstances() {
         el.setAttribute('points', pts.map((p) => `${p.x},${p.y}`).join(' '));
       }
       el.setAttribute('stroke', inst.item_color);
-      el.setAttribute('stroke-width', 2 / scale);
+      el.setAttribute('stroke-width', takeoffStrokePx(true) / scale);
       el.setAttribute('fill', inst.item_color);
       el.setAttribute('fill-opacity', '0.15');
     } else {
       el = measureSvgNs('polyline');
       el.setAttribute('points', pts.map((p) => `${p.x},${p.y}`).join(' '));
       el.setAttribute('stroke', inst.item_color);
-      el.setAttribute('stroke-width', 3 / scale);
+      el.setAttribute('stroke-width', takeoffStrokePx(false) / scale);
       el.setAttribute('fill', 'none');
       el.setAttribute('stroke-linecap', 'round');
       el.setAttribute('stroke-linejoin', 'round');
@@ -6623,7 +6639,7 @@ function renderTakeoffEditOverlay() {
       shapeEl.setAttribute('points', pts.map((p) => `${p.x},${p.y}`).join(' '));
     }
     shapeEl.setAttribute('stroke', color);
-    shapeEl.setAttribute('stroke-width', 3 / scale);
+    shapeEl.setAttribute('stroke-width', takeoffStrokePx(editingInstance.item_type === 'area') / scale);
     shapeEl.setAttribute('fill', editingInstance.item_type === 'area' ? color : 'none');
     shapeEl.setAttribute('fill-opacity', '0.15');
     shapeEl.id = 'takeoff-edit-shape'; // looked up by repositionTakeoffEditOverlay() - see there for why
@@ -10432,6 +10448,20 @@ async function setupTakeoffTools() {
   legendToggleBtn.addEventListener('click', toggleTakeoffLegend);
   loadTakeoffLegendPrefs();
   legendToggleBtn.classList.toggle('active', takeoffLegendEnabled);
+
+  const lineWidthField = document.getElementById('takeoff-line-width-field');
+  const lineWidthInput = document.getElementById('takeoff-line-width');
+  lineWidthField.style.display = '';
+  lineWidthInput.value = takeoffLineWidth;
+  lineWidthInput.addEventListener('input', () => {
+    const w = parseFloat(lineWidthInput.value);
+    if (!(w >= 1)) return;
+    takeoffLineWidth = w;
+    try { localStorage.setItem(TAKEOFF_LINE_WIDTH_KEY, String(w)); } catch (err) { /* ignore */ }
+    renderTakeoffInstances();
+    if (takeoffPoints.length > 0) redrawTakeoff();
+    if (editingInstance) renderTakeoffEditOverlay();
+  });
 
   loadHiddenTakeoffItemIds();
   loadPinnedTakeoffItemIds();
