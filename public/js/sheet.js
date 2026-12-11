@@ -3108,18 +3108,21 @@ function savePinnedTakeoffItemIds() {
 // use - see markups.js) rather than raw pixels, so it survives across
 // sessions/render sizes and translates directly into the PDF-point rect the
 // export route needs.
-// Thickness of take-off lines on screen (px), user setting shared by every
-// sheet - thin lines were hard to see and hard to click. Area outlines use a
-// slimmer fraction since the fill already carries them. In-progress dashed
-// lines use the same values so what you draw matches what lands.
-const TAKEOFF_LINE_WIDTH_KEY = 'hammgrid-takeoff-line-width';
+// Thickness of take-off lines on screen (px), a per-user setting (Settings ->
+// Take-off lines; read from me.settings in init() and live-updated when the
+// settings popup saves). Thin lines were hard to see and hard to click. Area
+// outlines use a slimmer fraction since the fill already carries them.
+// In-progress dashed lines use the same values so what you draw matches what lands.
 const TAKEOFF_LINE_WIDTH_DEFAULT = 5;
 let takeoffLineWidth = TAKEOFF_LINE_WIDTH_DEFAULT;
-try {
-  const w = parseFloat(localStorage.getItem(TAKEOFF_LINE_WIDTH_KEY));
-  if (w >= 1 && w <= 14) takeoffLineWidth = w;
-} catch (err) {
-  // storage blocked - keep the default
+function setTakeoffLineWidth(w) {
+  const n = Number(w);
+  const next = n >= 2 && n <= 12 ? n : TAKEOFF_LINE_WIDTH_DEFAULT;
+  if (next === takeoffLineWidth) return;
+  takeoffLineWidth = next;
+  renderTakeoffInstances();
+  if (takeoffPoints.length > 0) redrawTakeoff();
+  if (editingInstance) renderTakeoffEditOverlay();
 }
 function takeoffStrokePx(isArea) {
   return isArea ? Math.max(2, takeoffLineWidth * 0.7) : takeoffLineWidth;
@@ -10449,20 +10452,6 @@ async function setupTakeoffTools() {
   loadTakeoffLegendPrefs();
   legendToggleBtn.classList.toggle('active', takeoffLegendEnabled);
 
-  const lineWidthField = document.getElementById('takeoff-line-width-field');
-  const lineWidthInput = document.getElementById('takeoff-line-width');
-  lineWidthField.style.display = '';
-  lineWidthInput.value = takeoffLineWidth;
-  lineWidthInput.addEventListener('input', () => {
-    const w = parseFloat(lineWidthInput.value);
-    if (!(w >= 1)) return;
-    takeoffLineWidth = w;
-    try { localStorage.setItem(TAKEOFF_LINE_WIDTH_KEY, String(w)); } catch (err) { /* ignore */ }
-    renderTakeoffInstances();
-    if (takeoffPoints.length > 0) redrawTakeoff();
-    if (editingInstance) renderTakeoffEditOverlay();
-  });
-
   loadHiddenTakeoffItemIds();
   loadPinnedTakeoffItemIds();
   await loadTakeoffItems();
@@ -10947,6 +10936,17 @@ async function loadSheetOffline() {
   canTakeoff = me.role === 'admin' || !!me.can_takeoff;
   isAdmin = me.role === 'admin';
   magnifierCorner = me.settings && me.settings.magnifierCorner === 'bottom-right' ? 'bottom-right' : 'bottom-left';
+  takeoffLineWidth = Number(me.settings && me.settings.takeoffLineWidth) || TAKEOFF_LINE_WIDTH_DEFAULT;
+  // Live-apply a change saved from the Settings popup without a reload.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== 'hammgrid:last-user') return;
+    try {
+      const user = JSON.parse(e.newValue || 'null');
+      if (user && String(user.id) === String(me.id)) setTakeoffLineWidth(user.settings && user.settings.takeoffLineWidth);
+    } catch (err) {
+      // ignore malformed cache value
+    }
+  });
   setupPaneSectionOrder(me);
 
   let sheet;
