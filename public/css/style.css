@@ -1367,10 +1367,10 @@ tr.doc-selected { background: var(--accent-light); }
 /* Applied/removed dynamically by applyFreezePaneOverlayColor (sheet.js)
    whenever overlay compare is entered/exited - not fixed at capture time,
    since the same pane can be re-shown against a different version pairing
-   later. Colored top border matches whichever side (A=blue, B=red) of the
+   later. Colored top border matches whichever side (A=red, B=blue) of the
    CURRENT overlay session the pane's captured version happens to be. */
-.freeze-pane.freeze-pane-source-a { border-top: 3px solid #3b82f6; }
-.freeze-pane.freeze-pane-source-b { border-top: 3px solid #ef4444; }
+.freeze-pane.freeze-pane-source-a { border-top: 3px solid #ef4444; }
+.freeze-pane.freeze-pane-source-b { border-top: 3px solid #3b82f6; }
 
 /* Tints the captured drawing itself to match, not just the header border.
    The capture is black ink on a solid white background (see toGray/
@@ -1380,8 +1380,8 @@ tr.doc-selected { background: var(--accent-light); }
    ink turns blue or red. This is the same math computeOverlay uses to color
    each layer's ink in the live A+B composite, just applied to a single
    already-captured image instead of two live layers. */
-.freeze-pane.freeze-pane-source-a .freeze-pane-viewport { background: #3b82f6; }
-.freeze-pane.freeze-pane-source-b .freeze-pane-viewport { background: #ef4444; }
+.freeze-pane.freeze-pane-source-a .freeze-pane-viewport { background: #ef4444; }
+.freeze-pane.freeze-pane-source-b .freeze-pane-viewport { background: #3b82f6; }
 .freeze-pane.freeze-pane-source-a .freeze-pane-canvas,
 .freeze-pane.freeze-pane-source-b .freeze-pane-canvas { mix-blend-mode: lighten; }
 
@@ -1393,6 +1393,8 @@ tr.doc-selected { background: var(--accent-light); }
    everything else in it should stay hidden - only the in-progress capture
    draft rect (#freeze-draft-layer) is meant to be seen. */
 #markup-svg.overlay-freeze-active > *:not(#freeze-draft-layer) { display: none; }
+/* Same idea for the Flag tool: only the box being dragged shows. */
+#markup-svg.overlay-flag-active > *:not(.markup-draft) { display: none; }
 
 /* Take-off geometry has no version concept (identical regardless of which
    version(s) are composited - see loadSheetTakeoffInstances), unlike markups/
@@ -2130,6 +2132,14 @@ tr.doc-selected { background: var(--accent-light); }
 .overlay-controls { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .overlay-controls-group { display: flex; align-items: center; gap: 8px; }
 .overlay-controls-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+#overlay-toggle-a-chip.checked { background: #dc2626; border-color: #dc2626; color: #fff; }
+#overlay-toggle-b-chip.checked { background: #2563eb; border-color: #2563eb; color: #fff; }
+#overlay-flag-desc { width: 100%; }
+.overlay-flag-choices { display: flex; gap: 10px; margin-top: 12px; }
+.overlay-flag-choice { flex: 1; display: flex; flex-direction: column; gap: 4px; padding: 14px 10px; color: #fff; overflow-wrap: anywhere; }
+.overlay-flag-choice span { font-size: 12px; }
+.overlay-flag-choice-a, .overlay-flag-choice-a:hover:not(:disabled) { background: #dc2626; border-color: #dc2626; }
+.overlay-flag-choice-b, .overlay-flag-choice-b:hover:not(:disabled) { background: #2563eb; border-color: #2563eb; }
 .overlay-controls button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 
 /* ---------- Toasts ---------- */

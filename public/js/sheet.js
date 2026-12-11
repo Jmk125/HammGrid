@@ -2088,8 +2088,8 @@ function relativeTransform(other, base) {
   return { tx: d.x, ty: d.y, rotation: other.rotation - base.rotation };
 }
 
-// A -> blue, B -> red, shared -> black, blank -> white. Mirrors
-// pyproc/overlay.py's formula exactly (R=gA, G=min(gA,gB), B=gB).
+// A -> red, B -> blue, shared -> black, blank -> white. Mirrors
+// pyproc/overlay.py's formula exactly (R=gB, G=min(gA,gB), B=gA).
 // `fit` re-fits the zoom/pan to the composite - only wanted right after
 // entering overlay or toggling A/B visibility, NOT during align-drag or
 // rotate, which must preserve whatever zoom/pan the user has dialed in while
@@ -2147,7 +2147,7 @@ function computeOverlay({ fit = false } = {}) {
 
   // Tints a grayscale layer by flooding one or two channels to full via a
   // 'lighten' (per-channel max) blend - e.g. rgb(0,0,255) turns (gray,gray,gray)
-  // into (gray,gray,255), matching pyproc/overlay.py's R=gA,G=min(gA,gB),B=gB
+  // into (gray,gray,255), matching pyproc/overlay.py's R=gB,G=min(gA,gB),B=gA
   // formula channel-for-channel (see the darken step below) without ever
   // touching pixels from JS.
   function tint(layerCanvas, rgb) {
@@ -2179,12 +2179,12 @@ function computeOverlay({ fit = false } = {}) {
   ctx.fillRect(0, 0, width, height);
 
   if (showA && showB) {
-    // layerA = (gA, gA, 255), layerB = (255, gB, gB) - drawing layerA then
+    // layerA = (255, gA, gA), layerB = (gB, gB, 255) - drawing layerA then
     // darken-blending (per-channel min) layerB on top yields exactly
-    // (min(gA,255), min(gA,gB), min(255,gB)) = (gA, min(gA,gB), gB), the same
-    // result the old per-pixel loop computed, entirely via native ops.
-    const layerA = tint(grayLayer(imgA, placement.a), 'rgb(0,0,255)');
-    const layerB = tint(grayLayer(imgB, placement.b), 'rgb(255,0,0)');
+    // (min(255,gB), min(gA,gB), min(gA,255)) = (gB, min(gA,gB), gA),
+    // entirely via native ops.
+    const layerA = tint(grayLayer(imgA, placement.a), 'rgb(255,0,0)');
+    const layerB = tint(grayLayer(imgB, placement.b), 'rgb(0,0,255)');
     ctx.drawImage(layerA, 0, 0);
     ctx.globalCompositeOperation = 'darken';
     ctx.drawImage(layerB, 0, 0);
@@ -2310,6 +2310,8 @@ function wireOverlayControls() {
 
   const alignBtn = document.getElementById('overlay-align-btn');
   alignBtn.addEventListener('click', () => {
+    // Align and Flag both claim a drag on the drawing.
+    if (!overlayAlignActive && markupsController) markupsController.forceSelectTool();
     overlayAlignActive = !overlayAlignActive;
     alignBtn.classList.toggle('active', overlayAlignActive);
     document.getElementById('zoom-wrap').classList.toggle('align-active', overlayAlignActive);
@@ -2393,8 +2395,8 @@ async function enterOverlay(aVersionId, bVersionId) {
   bar.innerHTML = `
     <div class="overlay-controls">
       <div class="overlay-controls-group">
-        <label class="chip-toggle checked" id="overlay-toggle-a-chip"><input type="checkbox" id="overlay-toggle-a" checked><span class="dot"></span>A (blue)</label>
-        <label class="chip-toggle checked" id="overlay-toggle-b-chip"><input type="checkbox" id="overlay-toggle-b" checked><span class="dot"></span>B (red)</label>
+        <label class="chip-toggle checked" id="overlay-toggle-a-chip"><input type="checkbox" id="overlay-toggle-a" checked><span class="dot"></span>A (red)</label>
+        <label class="chip-toggle checked" id="overlay-toggle-b-chip"><input type="checkbox" id="overlay-toggle-b" checked><span class="dot"></span>B (blue)</label>
       </div>
       <div class="overlay-controls-group">
         <span class="overlay-controls-label">Adjusting</span>
@@ -2447,6 +2449,90 @@ function nameOverlayChips(aVersionId, bVersionId) {
       : `${currentSheet.sheet_number} (this project)`;
     document.getElementById(`overlay-toggle-${key}-chip`).append(`: ${name}`);
   }
+}
+
+// ---------- Flagging during overlay ----------
+// A flag belongs to one sheet, so the user says which of the two drawings it's
+// for. Names the color next to the letter since that's the easy thing to forget.
+const OVERLAY_SIDES = [
+  { key: 'a', name: 'A (Red)' },
+  { key: 'b', name: 'B (Blue)' },
+];
+
+function overlayVersionInfo(versionId) {
+  const own = allVersions.find((v) => v.id === versionId);
+  if (own) {
+    return { sheetId: Number(sheetId), projectId, label: `${currentSheet.sheet_number} - ${own.revision_title}` };
+  }
+  const other = overlayExtraVersionSheets.get(versionId);
+  return other && { ...other, label: overlayExtraVersionLabels.get(versionId) };
+}
+
+// A box drawn on screen is in the base layer's coordinates. This converts it
+// (normalized 0-1) to where it falls on the other layer's own page, undoing
+// that layer's alignment shift and rotation - see computeOverlay.
+function overlayRectOnLayer(rect, key) {
+  const baseKey = overlayBaseKey();
+  if (key === baseKey) return rect;
+  const place = relativeTransform(overlayTransform[key], overlayTransform[baseKey]);
+  const img = overlayImages[key];
+  const width = overlayCanonicalWidth;
+  const height = overlayCanonicalHeight;
+  const layerHeight = (width * img.naturalHeight) / img.naturalWidth;
+  const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([cx, cy]) => {
+    const d = rotateVector(
+      (rect.x + cx * rect.w) * width - width / 2 - place.tx,
+      (rect.y + cy * rect.h) * height - height / 2 - place.ty,
+      -place.rotation
+    );
+    return { x: d.x / width + 0.5, y: d.y / layerHeight + 0.5 };
+  });
+  const xs = corners.map((c) => c.x);
+  const ys = corners.map((c) => c.y);
+  const w = Math.min(1, Math.max(...xs) - Math.min(...xs));
+  const h = Math.min(1, Math.max(...ys) - Math.min(...ys));
+  const clamp = (v, max) => Math.min(Math.max(v, 0), max);
+  return { x: clamp(Math.min(...xs), 1 - w), y: clamp(Math.min(...ys), 1 - h), w, h };
+}
+
+function openOverlayFlagModal(rect) {
+  const layers = { ...overlayLayers };
+  const info = { a: overlayVersionInfo(layers.a), b: overlayVersionInfo(layers.b) };
+  if (!info.a || !info.b || !overlayImages.a || !overlayImages.b) {
+    showToast('The overlay is still loading - try the flag again in a moment.', 'error');
+    return;
+  }
+  openModal(`
+    <h2>Which drawing is this flag on?</h2>
+    <input type="text" id="overlay-flag-desc" placeholder="Description (optional)">
+    <div class="overlay-flag-choices">
+      ${OVERLAY_SIDES.map(
+        (s) => `<button type="button" class="overlay-flag-choice overlay-flag-choice-${s.key}" data-side="${s.key}">
+          <strong>${s.name}</strong><span></span></button>`
+      ).join('')}
+    </div>
+    <div class="modal-actions"><button type="button" id="modal-cancel">Cancel</button></div>
+  `);
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  document.querySelectorAll('.overlay-flag-choice').forEach((btn) => {
+    const { key, name } = OVERLAY_SIDES.find((s) => s.key === btn.dataset.side);
+    btn.querySelector('span').textContent = info[key].label;
+    btn.addEventListener('click', async () => {
+      const description = document.getElementById('overlay-flag-desc').value.trim();
+      const target = info[key];
+      // Comparing two versions of one sheet, the flag shows on every version,
+      // so position it against the current one when that's in the overlay.
+      let positionKey = key;
+      if (info.a.sheetId === info.b.sheetId) {
+        if (layers.a === currentSheet.current_version_id) positionKey = 'a';
+        else if (layers.b === currentSheet.current_version_id) positionKey = 'b';
+      }
+      const geometry = { ...overlayRectOnLayer(rect, positionKey), description, comment: '', tags: [], flagged_on: target.label };
+      closeModal();
+      const markup = await markupsController.createFlag(geometry, target);
+      if (markup) showToast(`Flag added to ${name}: ${target.label}. Exit the overlay to see it.`, 'success');
+    });
+  });
 }
 
 // ---------- Saved overlay alignment ----------
@@ -2511,7 +2597,7 @@ function exitOverlay(rerender) {
   // .overlay-takeoff-active has no JS-side overlayActive guard in its CSS
   // rule (see style.css) - strip it here so a stuck class can never
   // wrongly hide non-take-off layers once overlay is gone.
-  svg.classList.remove('overlay-takeoff-active');
+  svg.classList.remove('overlay-takeoff-active', 'overlay-flag-active');
   const bar = document.getElementById('overlay-controls-bar');
   if (bar) bar.remove();
   // Outside overlay there's no A/B pairing for a pane's versionId to be
@@ -2541,7 +2627,7 @@ async function loadOverlayCandidateSheets() {
         multi ? api('GET', `/api/projects/${id}`).catch(() => null) : Promise.resolve(null),
       ]);
       const name = projRes && projRes.project ? projRes.project.name : `Project ${id}`;
-      return sheets.map((s) => ({ ...s, _projectName: name, _otherProject: id !== String(projectId) }));
+      return sheets.map((s) => ({ ...s, _projectId: id, _projectName: name, _otherProject: id !== String(projectId) }));
     })
   );
   return { sheets: lists.flat(), multi };
@@ -2704,7 +2790,7 @@ async function openOverlayPicker() {
       if (!otherSheetCache.has(id)) {
         showMessage('Loading sheets...');
         const res = await api('GET', `/api/projects/${id}/sheets`);
-        otherSheetCache.set(id, res.sheets.map((s) => ({ ...s, _projectName: project.name, _otherProject: true })));
+        otherSheetCache.set(id, res.sheets.map((s) => ({ ...s, _projectId: id, _projectName: project.name, _otherProject: true })));
         if (stale()) return;
       }
       sheets = otherSheetCache.get(id);
@@ -2740,6 +2826,7 @@ const RECENT_OVERLAY_MAX = 5;
 // version id -> label, for overlay-pair versions that aren't in allVersions (other projects' sheets)
 const overlayExtraVersionLabels = new Map();
 const overlayOtherProjectVersionIds = new Set();
+const overlayExtraVersionSheets = new Map(); // version id -> {sheetId, projectId}
 function recentOverlayKey() {
   return `recentOverlaySheets:${projectId}:${sheetId}`;
 }
@@ -2764,6 +2851,10 @@ async function pickOverlayTarget(otherSheet) {
   rememberOverlaySheet(otherSheet.id);
   if (otherSheet._otherProject) overlayOtherProjectVersionIds.add(otherSheet.current_version_id);
   if (otherSheet.current_version_id) {
+    overlayExtraVersionSheets.set(otherSheet.current_version_id, {
+      sheetId: otherSheet.id,
+      projectId: otherSheet._projectId || projectId,
+    });
     overlayExtraVersionLabels.set(
       otherSheet.current_version_id,
       otherSheet._otherProject ? `${otherSheet._projectName}-${otherSheet.sheet_number}` : otherSheet.sheet_number
@@ -4830,9 +4921,12 @@ function ensureTakeoffInstancesLayer() {
 function syncTakeoffOverlaySvgVisibility() {
   const svg = document.getElementById('markup-svg');
   if (!svg || !overlayActive || freezeArmed) return;
-  const takeoffVisible = !!canTakeoff;
+  // The Flag tool also needs the svg, scoped to just its draft box.
+  const flagArmed = !!markupsController && markupsController.isFlagging();
+  const takeoffVisible = !!canTakeoff && !flagArmed;
+  svg.classList.toggle('overlay-flag-active', flagArmed);
   svg.classList.toggle('overlay-takeoff-active', takeoffVisible);
-  svg.style.display = takeoffVisible ? '' : 'none';
+  svg.style.display = takeoffVisible || flagArmed ? '' : 'none';
 }
 
 // Mid-trace Undo goes back one click at a time (an arc is one click's worth of
@@ -10885,6 +10979,13 @@ async function loadSheetOffline() {
         stopMeasureTool();
         deactivateTakeoff();
       }
+      if (tool === 'flag' && overlayAlignActive) document.getElementById('overlay-align-btn').click();
+      syncTakeoffOverlaySvgVisibility();
+    },
+    onFlagDrawn: (rect) => {
+      if (!overlayActive) return false;
+      openOverlayFlagModal(rect);
+      return true;
     },
     // Lets a rect/line/arrow markup's Edit panel offer precise real-world
     // length/width entry - reuses the exact same zone-aware scale lookup

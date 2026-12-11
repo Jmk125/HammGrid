@@ -165,6 +165,7 @@ export function initMarkups({
   folders,
   onToolChange,
   onLinkDrawn,
+  onFlagDrawn,
   page,
   getScaleFeetPerInch,
   getRenderScale,
@@ -1152,6 +1153,13 @@ export function initMarkups({
     }
 
     if (m.type === 'flag') {
+      if (m.geometry.flagged_on) {
+        const note = document.createElement('div');
+        note.className = 'markup-popup-doclabel';
+        note.textContent = `Flagged on ${m.geometry.flagged_on}`;
+        popupEl.appendChild(note);
+      }
+
       const descInput = document.createElement('input');
       descInput.type = 'text';
       descInput.className = 'markup-popup-flag-desc';
@@ -1755,7 +1763,11 @@ export function initMarkups({
     renderAll();
   }
 
-  async function createMarkup(type, geometry, extraStyle) {
+  // `target` ({sheetId, projectId}) creates it on a different sheet than the
+  // one being viewed (flagging the other drawing in an overlay).
+  async function createMarkup(type, geometry, extraStyle, target) {
+    const elsewhere = !!target && Number(target.sheetId) !== Number(sheetId);
+    const url = elsewhere ? `/api/sheets/${target.sheetId}/markups` : `${base}/markups`;
     if (currentPage != null) geometry.page = currentPage;
     const style = { color: colorInput.value, strokeWidth: Number(widthInput.value), ...extraStyle };
     const visibility = publishDefaultInput.checked ? 'published' : 'private';
@@ -1767,7 +1779,7 @@ export function initMarkups({
     };
     let markup;
     try {
-      ({ markup } = await api('POST', `${base}/markups`, body));
+      ({ markup } = await api('POST', url, body));
     } catch (err) {
       if (err.status) {
         showToast(err.message, 'error');
@@ -1776,7 +1788,7 @@ export function initMarkups({
       // Couldn't reach the server - keep it on the device and create it
       // when the connection is back (photoOutbox.js).
       try {
-        const entryId = await queueMarkup({ projectId, url: `${base}/markups`, markup: body });
+        const entryId = await queueMarkup({ projectId: elsewhere ? target.projectId : projectId, url, markup: body });
         markup = localMarkupFromEntry({ id: entryId, markup: body });
       } catch (queueErr) {
         showToast('Could not save the markup on this device: ' + (queueErr.message || queueErr), 'error');
@@ -1784,10 +1796,13 @@ export function initMarkups({
       }
       showToast('Offline - markup saved on this device and will upload when back online.', 'info');
     }
+    if (elsewhere) return markup;
     markups.push(markup);
     renderAll();
     return markup;
   }
+
+  const FLAG_STYLE = { color: '#f97316', strokeWidth: 2 };
 
   function photoDocumentName() {
     return `Photo - ${new Date().toLocaleString()}`;
@@ -2147,6 +2162,7 @@ export function initMarkups({
     previewEl.setAttribute('stroke-width', (isLink ? 2 : Number(widthInput.value)) / currentZoomScale);
     previewEl.setAttribute('fill', isLink ? 'rgba(37, 99, 235, 0.16)' : 'none');
     previewEl.setAttribute('stroke-dasharray', '4 2');
+    previewEl.classList.add('markup-draft');
     svgEl.appendChild(previewEl);
   }
 
@@ -2260,10 +2276,15 @@ export function initMarkups({
       return true;
     }
     if (type === 'flag') {
+      // The host takes over during overlay, to ask which drawing it's on.
+      if (onFlagDrawn && onFlagDrawn(geometry)) {
+        activateTool('select');
+        return true;
+      }
       geometry.description = '';
       geometry.comment = '';
       geometry.tags = [];
-      const markup = await createMarkup('flag', geometry, { color: '#f97316', strokeWidth: 2 });
+      const markup = await createMarkup('flag', geometry, FLAG_STYLE);
       activateTool('select');
       if (markup) selectMarkup(markup.id);
       return true;
@@ -2455,6 +2476,12 @@ export function initMarkups({
     repositionPopup: () => positionPopup(false),
     forceSelectTool() {
       activateTool('select');
+    },
+    isFlagging() {
+      return activeTool === 'flag';
+    },
+    createFlag(geometry, target) {
+      return createMarkup('flag', geometry, FLAG_STYLE, target);
     },
     focusMarkup(id) {
       const m = findMarkup(Number(id));
