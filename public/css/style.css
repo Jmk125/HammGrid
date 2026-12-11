@@ -2006,18 +2006,21 @@ tr.doc-selected { background: var(--accent-light); }
   justify-content: space-between;
   align-items: center;
   padding: 10px 18px;
-  background: transparent;
+  /* Tinted from the text color so the bar stands out from the pane body in every theme. */
+  background: color-mix(in srgb, var(--text) 9%, var(--surface));
   border: none;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   border-radius: 0;
   font-weight: 700;
   font-size: 12px;
   letter-spacing: 0.4px;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--text);
   cursor: pointer;
   text-align: left;
 }
-.pane-section-header:hover { background: var(--bg); }
+.pane-section-header:hover { background: color-mix(in srgb, var(--text) 15%, var(--surface)); }
 .pane-section-header .chevron { transition: transform 0.15s ease; font-size: 10px; }
 .pane-section.collapsed .chevron { transform: rotate(-90deg); }
 .pane-section-body { padding: 2px 18px 16px; }
