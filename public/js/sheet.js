@@ -735,10 +735,10 @@ function setupDownloadButton() {
   if (!row || document.getElementById('download-sheet-btn')) return;
   const btn = document.createElement('button');
   btn.id = 'download-sheet-btn';
-  btn.className = 'icon-btn';
+  btn.className = 'topbar-tool-btn'; // same square-cornered look as the other header buttons
   btn.type = 'button';
   btn.title = 'Download drawing';
-  btn.textContent = '⬇';
+  btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>';
   btn.addEventListener('click', openDownloadPicker);
   if (overlayBtn) overlayBtn.after(btn);
   else row.prepend(btn);
@@ -832,10 +832,10 @@ function setupEditSheetButton() {
   if (!row || document.getElementById('edit-sheet-btn')) return;
   const btn = document.createElement('button');
   btn.id = 'edit-sheet-btn';
-  btn.className = 'icon-btn';
+  btn.className = 'topbar-tool-btn';
   btn.type = 'button';
   btn.title = 'Edit sheet';
-  btn.textContent = '✎';
+  btn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
   btn.addEventListener('click', openEditSheetModal);
   if (downloadBtn) downloadBtn.after(btn);
   else row.prepend(btn);
