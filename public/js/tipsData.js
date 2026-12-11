@@ -177,7 +177,10 @@ export const TIPS = [
   // ---------- Overlay & composite ----------
   { id: 'overlay', category: 'compare',
     title: 'See exactly what changed',
-    body: 'Overlay on the top bar composites two versions in red and blue. Black is unchanged; color is what moved.' },
+    body: 'Overlay on the top bar composites two versions: A in red, B in blue. Black is unchanged; color is what moved.' },
+  { id: 'overlay-flag', category: 'compare',
+    title: 'Flag what you spot in an overlay',
+    body: 'Press F and drag a box while overlaying. You will be asked whether the flag goes on A (Red) or B (Blue).' },
   { id: 'overlay-any-project', category: 'compare',
     title: 'Overlay a sheet from any project',
     body: 'In the overlay picker, switch to Another project to compare against a drawing from a different job.' },

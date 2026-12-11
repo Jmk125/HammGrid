@@ -1,9 +1,9 @@
 """
-Composite a blue/red overlay of two single-sheet PDFs for revision comparison.
+Composite a red/blue overlay of two single-sheet PDFs for revision comparison.
 
-Old page -> blue, new page -> red, so: unchanged lines are black, blank
-background is white, content removed since the old version is blue, content
-added in the new version is red. (R = g_old, G = min(g_old, g_new), B = g_new
+Old page -> red, new page -> blue, so: unchanged lines are black, blank
+background is white, content removed since the old version is red, content
+added in the new version is blue. (R = g_new, G = min(g_old, g_new), B = g_old
 - must match the client-side formula in public/js/sheet.js exactly.)
 
 No auto-alignment/rotation: assumes both pages are already registered (same
@@ -64,7 +64,7 @@ def main():
     new_padded = pad_to(new_img, width, height)
 
     shared = ImageChops.darker(old_padded, new_padded)
-    composite = Image.merge("RGB", (old_padded, shared, new_padded))
+    composite = Image.merge("RGB", (new_padded, shared, old_padded))
     composite.save(args.output, "WEBP", quality=85)
 
     json.dump({"ok": True}, sys.stdout)
