@@ -28,6 +28,7 @@ import { resolvePaneOrder } from '/js/paneOrder.js';
 import { computeOmitHoles } from '/js/takeoffOmit.js';
 import { createTakeoffHistory } from '/js/takeoffHistory.js';
 import { createSheetFind } from '/js/sheetFind.js';
+import { createScheduleTool } from '/js/schedule.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
 
@@ -467,6 +468,8 @@ function setupZoomPan() {
     isPanBlocked: (e) => {
       if (overlayAlignActive) return true;
       if (freezeArmed || freezeDragStart) return true;
+      // Boxing a door schedule uses the left button only; right-drag still pans.
+      if (e.target.classList && e.target.classList.contains('schedule-capture')) return e.button !== 2;
       // Select-several only needs the left button, so right-drag still pans.
       if (markupsController && markupsController.isMultiSelecting()) return e.button !== 2;
       if (markupsController && markupsController.isToolActive()) return true;
@@ -10411,6 +10414,26 @@ async function setupTakeoffTools() {
   setupTakeoffToolbar();
   setupTakeoffItemActionsBar();
   setupActiveTakeoffContextMenu();
+  const scheduleTool = createScheduleTool({
+    projectId,
+    getVersionId: () => displayedVersionId,
+    getSheetNumber: () => currentSheet && currentSheet.sheet_number,
+    // Until the drawing has rendered, a box can't be placed on it accurately.
+    isBlocked: () => {
+      if (overlayActive) return 'Leave overlay compare to box a schedule.';
+      return currentPdfPage ? null : 'Wait for the drawing to finish loading.';
+    },
+    onArm: () => {
+      if (takeoffTool || activeTakeoffItemId || activeAssemblyId) stopTakeoff();
+      exitTakeoffEditMode();
+      clearTakeoffDraft();
+      clearMeasure();
+      stopMeasureTool();
+      if (freezeArmed) disarmFreezePane();
+      if (markupsController) markupsController.forceSelectTool();
+    },
+  });
+  document.getElementById('takeoff-schedule-btn').addEventListener('click', () => scheduleTool.toggle());
   document.getElementById('takeoff-search').addEventListener('input', (e) => {
     takeoffSearchTerm = e.target.value.trim().toLowerCase();
     renderTakeoffPane();

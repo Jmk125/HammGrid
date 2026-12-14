@@ -1,0 +1,90 @@
+/* Take-offs "Door schedule" tool (public/js/schedule.js). */
+.schedule-capture {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  cursor: crosshair;
+  touch-action: none;
+}
+.schedule-box {
+  display: none;
+  position: absolute;
+  border: 2px dashed var(--accent);
+  background: rgba(37, 99, 235, 0.12);
+  pointer-events: none;
+}
+.schedule-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--navy);
+  color: #fff;
+  cursor: default;
+}
+
+.schedule-window {
+  position: fixed;
+  top: 70px;
+  left: 4vw;
+  z-index: 95; /* above freeze panes, below modals */
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 92vw);
+  height: 62vh;
+  min-width: 320px;
+  min-height: 240px;
+  resize: both;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+}
+.schedule-titlebar,
+.schedule-toolbar,
+.schedule-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.schedule-titlebar { justify-content: space-between; }
+.schedule-titlebar h2 { flex: 1; margin: 0; font-size: 16px; cursor: move; touch-action: none; user-select: none; }
+.schedule-toolbar label { display: flex; align-items: center; gap: 4px; margin: 0; }
+.schedule-toolbar input,
+.schedule-toolbar select { width: auto; margin: 0; }
+.schedule-toolbar .schedule-header-rows { width: 60px; }
+.schedule-scroll { flex: 1; overflow: auto; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.schedule-window table { border-collapse: separate; border-spacing: 0; font-size: 13px; min-width: 100%; }
+.schedule-window thead { position: sticky; top: 0; z-index: 1; }
+.schedule-window th,
+.schedule-window td {
+  padding: 3px 6px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  background: var(--surface);
+}
+.schedule-window th { background: var(--bg); }
+.schedule-window th input,
+.schedule-window th select { width: 100%; margin: 0; padding: 2px 4px; font-size: 12px; }
+.schedule-window th input { font-weight: 600; }
+.schedule-window th select.active { background: var(--accent-light); border-color: var(--accent); }
+.schedule-col-tools { display: flex; gap: 2px; margin-top: 2px; }
+.schedule-col-tools button { padding: 0 6px; font-size: 11px; line-height: 18px; }
+.schedule-col-tools button.active { background: var(--accent); color: #fff; }
+.schedule-window td { min-width: 32px; white-space: nowrap; } /* one line per door; scroll sideways for long remarks */
+.schedule-window td.schedule-tag-col { font-weight: 600; background: var(--accent-light); }
+.schedule-window tr.schedule-skipped td { color: var(--muted); font-style: italic; }
+.schedule-warning { padding: 1px 8px; border-radius: 4px; background: var(--warn-bg); }

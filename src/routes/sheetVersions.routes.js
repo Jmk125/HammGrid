@@ -1,9 +1,13 @@
 const express = require('express');
+const path = require('path');
 const db = require('../db');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireTakeoff } = require('../middleware/auth');
 const { streamFile } = require('../lib/streamFile');
 const { annotatePdfToResponse } = require('../lib/annotatePdf');
 const { getMarkupsForDownload } = require('../lib/markupSelection');
+const { runPython } = require('../lib/pyRunner');
+
+const SCHEDULE_SCRIPT = path.join(__dirname, '..', '..', 'pyproc', 'schedule_extract.py');
 
 const router = express.Router();
 
@@ -66,6 +70,24 @@ router.post('/:id/download', requireAuth, async (req, res) => {
 });
 
 router.get('/:id/overlay', requireAuth, serveFile('overlay_path', 'image/webp'));
+
+// Take-offs "Door schedule" tool: read the table inside a box drawn on the
+// sheet. Body {x0,y0,x1,y1} are fractions of the page. Read-only - nothing is
+// stored server-side.
+router.post('/:id/schedule-extract', requireTakeoff, async (req, res) => {
+  const row = db.prepare('SELECT pdf_path FROM sheet_versions WHERE id = ?').get(req.params.id);
+  if (!row || !row.pdf_path) return res.status(404).json({ error: 'Drawing not found' });
+  const box = ['x0', 'y0', 'x1', 'y1'].map((k) => Number(req.body && req.body[k]));
+  if (!box.every((n) => n >= 0 && n <= 1) || box[2] <= box[0] || box[3] <= box[1]) {
+    return res.status(400).json({ error: 'Invalid box' });
+  }
+  try {
+    res.json(await runPython(SCHEDULE_SCRIPT, [row.pdf_path, ...box.map(String)], { timeout: 60000 }));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not read a table from that area' });
+  }
+});
 
 // ---------- Saved overlay alignment (see overlay_alignments in schema.sql) ----------
 
