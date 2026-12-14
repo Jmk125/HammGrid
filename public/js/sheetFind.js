@@ -56,9 +56,10 @@ function buildLines(items) {
 
 // Each match is a list of {item, start, end} pieces (more than one when it
 // spans several text items).
+// Commas separate independent searches ("D2, F3" finds both).
 function findMatches(lines, term) {
-  const needle = term.toLowerCase().replace(/\s+/g, ' ').trim();
-  if (!needle) return [];
+  const needles = [...new Set(term.split(',').map((t) => t.toLowerCase().replace(/\s+/g, ' ').trim()))].filter(Boolean);
+  if (needles.length === 0) return [];
   const matches = [];
   for (const line of lines) {
     // Collapse runs of whitespace, remembering where each kept char came from.
@@ -70,16 +71,18 @@ function findMatches(lines, term) {
       hay += ch;
       map.push(line.chars[i]);
     }
-    for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + needle.length)) {
-      const pieces = [];
-      for (let i = at; i < at + needle.length; i++) {
-        const c = map[i];
-        if (!c) continue;
-        const last = pieces[pieces.length - 1];
-        if (last && last.item === c.item) last.end = c.index + 1;
-        else pieces.push({ item: c.item, start: c.index, end: c.index + 1 });
+    for (const needle of needles) {
+      for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + needle.length)) {
+        const pieces = [];
+        for (let i = at; i < at + needle.length; i++) {
+          const c = map[i];
+          if (!c) continue;
+          const last = pieces[pieces.length - 1];
+          if (last && last.item === c.item) last.end = c.index + 1;
+          else pieces.push({ item: c.item, start: c.index, end: c.index + 1 });
+        }
+        if (pieces.length) matches.push(pieces);
       }
-      if (pieces.length) matches.push(pieces);
     }
   }
   return matches;

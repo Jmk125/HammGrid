@@ -271,11 +271,16 @@ function renderGrid(items) {
   if (combinedMode && projectFilterValue) filtered = filtered.filter((s) => String(s.project_id) === projectFilterValue);
   if (bookmarksOnly) filtered = filtered.filter((s) => bookmarkedIds.has(s.sheet_id));
   if (takeoffBadgesOn && takeoffsOnly) filtered = filtered.filter((s) => takeoffSheetIds.has(s.sheet_id));
+  // Commas separate independent searches: a sheet matching any one is shown.
+  const terms = search.split(',').map((t) => t.trim()).filter(Boolean);
   const isMetadataMatch = (s) =>
-    s.sheet_number.toLowerCase().includes(search) ||
-    (s.title || '').toLowerCase().includes(search) ||
-    (combinedMode && (s.project_name || '').toLowerCase().includes(search));
-  if (search) {
+    terms.some(
+      (term) =>
+        s.sheet_number.toLowerCase().includes(term) ||
+        (s.title || '').toLowerCase().includes(term) ||
+        (combinedMode && (s.project_name || '').toLowerCase().includes(term))
+    );
+  if (terms.length) {
     filtered = filtered.filter((s) => isMetadataMatch(s) || (contentMatchIds && contentMatchIds.has(s.sheet_id)));
   }
   filtered.sort((a, b) => {
@@ -283,7 +288,7 @@ function renderGrid(items) {
     // Schedule" matching the actual door schedule sheet) is almost always
     // what you're looking for, even if 20 other sheets mention the term
     // somewhere in their drawing content - surface those first.
-    if (search) {
+    if (terms.length) {
       const aMeta = isMetadataMatch(a);
       const bMeta = isMetadataMatch(b);
       if (aMeta !== bMeta) return aMeta ? -1 : 1;

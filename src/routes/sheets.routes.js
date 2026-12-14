@@ -51,21 +51,25 @@ router.get('/search', requireAuth, (req, res) => {
   const q = (req.query.q || '').trim();
   if (!q) return res.json({ sheet_ids: [] });
 
-  const matchExpr = buildFtsMatchExpr(q);
-  if (!matchExpr) return res.json({ sheet_ids: [] });
+  // Commas separate independent searches ("D2, F3" = sheets with either).
+  // Each runs on its own so a common term can't use up another's result limit.
+  const matchExprs = q.split(',').map(buildFtsMatchExpr).filter(Boolean);
+  if (matchExprs.length === 0) return res.json({ sheet_ids: [] });
 
   try {
-    const rows = db
-      .prepare(
-        `SELECT s.id AS sheet_id
-         FROM sheet_text_fts f
-         JOIN sheets s ON s.id = f.rowid
-         WHERE s.project_id = ? AND sheet_text_fts MATCH ?
-         ORDER BY rank
-         LIMIT 200`
-      )
-      .all(req.params.projectId, matchExpr);
-    res.json({ sheet_ids: rows.map((r) => r.sheet_id) });
+    const query = db.prepare(
+      `SELECT s.id AS sheet_id
+       FROM sheet_text_fts f
+       JOIN sheets s ON s.id = f.rowid
+       WHERE s.project_id = ? AND sheet_text_fts MATCH ?
+       ORDER BY rank
+       LIMIT 200`
+    );
+    const ids = new Set();
+    for (const expr of matchExprs) {
+      for (const row of query.all(req.params.projectId, expr)) ids.add(row.sheet_id);
+    }
+    res.json({ sheet_ids: [...ids] });
   } catch (err) {
     // A malformed MATCH expression must degrade to "no content matches"
     // rather than 500 the whole grid - client-side metadata filtering still
