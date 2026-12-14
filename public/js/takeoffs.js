@@ -4,6 +4,8 @@ import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from
 import { setupColorRuleEditor, bindRuleColor, templateSwatchStyle } from '/js/takeoffColorRuleUI.js';
 import { getDefaultTakeoffFolderId, setDefaultTakeoffFolderId } from '/js/takeoffDefaultFolder.js';
 import { createCompareView } from '/js/takeoffCompare.js';
+import { fetchSchedules, downloadCsv } from '/js/schedule.js';
+import * as scheduleModel from '/js/scheduleModel.js';
 
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get('projectId');
@@ -945,17 +947,18 @@ function setupViewAndSearch() {
       document.getElementById('takeoff-compare-view').style.display = currentView === 'compare' ? '' : 'none';
       document.getElementById('takeoff-templates-view').style.display = currentView === 'templates' ? '' : 'none';
       document.getElementById('takeoff-assembly-templates-view').style.display = currentView === 'assemblies' ? '' : 'none';
+      document.getElementById('takeoff-schedules-view').style.display = currentView === 'schedules' ? '' : 'none';
       // Discipline is a property of sheets, not take-off items, so the
       // filter only makes sense (and only shows) in the By Sheet view.
       document.getElementById('takeoff-discipline-filter-wrap').style.display = currentView === 'by-sheet' ? '' : 'none';
       // Search and expand-all operate on the item/sheet tables, not the
       // template or assembly lists (neither has a per-row expand section or
       // enough rows to usually need searching).
-      const isListView = currentView === 'templates' || currentView === 'assemblies';
+      const isListView = currentView === 'templates' || currentView === 'assemblies' || currentView === 'schedules';
       document.getElementById('takeoff-search').style.display = isListView ? 'none' : '';
       document.getElementById('takeoff-expand-all-btn').style.display = isListView || currentView === 'compare' ? 'none' : '';
       // CSV export is this project's item list, not the comparison.
-      document.getElementById('takeoff-export-csv-btn').style.display = currentView === 'compare' ? 'none' : '';
+      document.getElementById('takeoff-export-csv-btn').style.display = currentView === 'compare' || currentView === 'schedules' ? 'none' : '';
       document.getElementById('takeoff-new-template-btn').style.display = currentView === 'templates' ? '' : 'none';
       document.getElementById('takeoff-new-folder-btn').style.display = currentView === 'by-item' ? '' : 'none';
       document.getElementById('takeoff-new-template-folder-btn').style.display = currentView === 'templates' ? '' : 'none';
@@ -972,6 +975,8 @@ function setupViewAndSearch() {
       } else if (currentView === 'assemblies') {
         if (!allAssemblyTemplates) await loadAssemblyTemplates();
         renderAssemblyTemplatesTable();
+      } else if (currentView === 'schedules') {
+        await renderSchedulesTable();
       } else {
         renderByItemTable();
       }
@@ -1008,6 +1013,56 @@ function setupViewAndSearch() {
     }
   });
   document.getElementById('takeoff-new-assembly-template-btn').addEventListener('click', () => openAssemblyTemplateModal());
+}
+
+// Scanned schedules (see schedule.js). Fetched on every visit to the tab, as
+// they're saved from the sheet view.
+async function renderSchedulesTable() {
+  const tbody = document.querySelector('#takeoff-schedules-table tbody');
+  const empty = document.getElementById('takeoff-schedules-empty-msg');
+  let schedules;
+  try {
+    schedules = await fetchSchedules(projectId);
+  } catch (err) {
+    showToast(err.message, 'error');
+    return;
+  }
+  empty.style.display = schedules.length ? 'none' : '';
+  tbody.replaceChildren();
+
+  for (const schedule of schedules) {
+    const table = schedule.data;
+    const rows = table.rows.filter((r) => !r.skip);
+    const totals = table.headers
+      .map((header, i) => (scheduleModel.isSummed(table, i) ? { header, ...scheduleModel.columnTotal(rows, i) } : null))
+      .filter(Boolean)
+      .map((t) => `${t.header}: ${scheduleModel.formatTotal(t)}${t.ignored ? ` (${t.ignored} left out)` : ''}${t.mixed ? ' (mixed units)' : ''}`);
+    const area = schedule.areas.find((a) => a.sheet_number);
+    const href = area && `/sheet.html?projectId=${projectId}&sheetId=${area.sheet_id}&scheduleId=${schedule.id}`;
+    const sheetNumbers = [...new Set(schedule.areas.map((a) => a.sheet_number).filter(Boolean))].join(', ');
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${href ? `<a href="${href}">${escapeHtml(schedule.name)}</a>` : escapeHtml(schedule.name)}</td>
+      <td>${escapeHtml(sheetNumbers || '—')}</td>
+      <td>${rows.length}</td>
+      <td class="muted">${totals.map(escapeHtml).join('<br>')}</td>
+      <td>
+        <button type="button" class="icon-btn" data-action="export" title="Export CSV">&#11015;</button>
+        <button type="button" class="icon-btn" data-action="delete" title="Delete">&#128465;</button>
+      </td>`;
+    tr.querySelector('[data-action="export"]').addEventListener('click', () => downloadCsv(schedule.name, table.headers, rows));
+    tr.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+      if (!(await confirmModal({ title: `Delete "${schedule.name}"?`, confirmLabel: 'Delete', danger: true }))) return;
+      try {
+        await api('DELETE', `/api/projects/${projectId}/schedules/${schedule.id}`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      renderSchedulesTable();
+    });
+    tbody.appendChild(tr);
+  }
 }
 
 // Name + Location. Location only appears once folders exist (nothing to

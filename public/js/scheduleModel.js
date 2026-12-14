@@ -1,4 +1,4 @@
-// Pure logic behind the door schedule tool (no DOM): turning an extracted grid
+// Pure logic behind the schedule scanner (no DOM): turning an extracted grid
 // into headed rows, then filtering, sorting and exporting them.
 
 const TAG_VALUE = /^\s*[A-Z]{0,3}-?\d/i;
@@ -13,16 +13,22 @@ function expandRow(row, cols) {
 
 const filledCount = (cells) => cells.filter((c) => c.trim()).length;
 
-// Titles, level names and totals aren't doors.
+// Titles, level names and totals aren't schedule entries (and counting a total
+// row would double a column's sum).
 function looksLikeSectionRow(cells) {
-  return filledCount(cells) <= 1 || /\btotal\b/i.test(cells[0]);
+  return filledCount(cells) <= 1 || /\btotal\b/i.test(cells[0]) || cells.some((c) => /^\s*(grand |sub ?)?totals?\b/i.test(c));
 }
 
 // Header rows are everything above the first row that starts with a number.
 export function countHeaderRows(grid) {
   const rows = grid.rows.map((r) => expandRow(r, grid.cols));
   let n = rows.findIndex((cells) => TAG_VALUE.test(cells[0]) && filledCount(cells) > 1);
-  if (n < 0) return Math.min(1, rows.length);
+  if (n < 0) {
+    // Nothing starts with a number (e.g. names down the left): take any title
+    // lines plus one header row.
+    const first = rows.findIndex((cells) => filledCount(cells) > 1);
+    return first < 0 ? Math.min(1, rows.length) : first + 1;
+  }
   // A section label ("BASEMENT") just above the first door belongs with the doors.
   while (n > 0 && filledCount(rows[n - 1]) === 1) n -= 1;
   return n;
@@ -30,8 +36,12 @@ export function countHeaderRows(grid) {
 
 export function buildTable(grid, headerRows = countHeaderRows(grid)) {
   const headers = Array.from({ length: grid.cols }, () => []);
+  let title = '';
   for (const row of grid.rows.slice(0, headerRows)) {
-    if (filledCount(expandRow(row, grid.cols)) <= 1 && grid.cols > 2) continue; // title row
+    if (filledCount(expandRow(row, grid.cols)) <= 1 && grid.cols > 2) {
+      title = title || row.map((c) => c[2]).join(' ').trim(); // "ROOM FINISH SCHEDULE"
+      continue;
+    }
     for (const [col, span, text] of row) {
       if (!text) continue;
       for (let c = col; c < Math.min(col + span, grid.cols); c++) {
@@ -49,8 +59,9 @@ export function buildTable(grid, headerRows = countHeaderRows(grid)) {
     .map((r) => expandRow(r, grid.cols))
     .filter((cells) => filledCount(cells) > 0)
     .map((cells) => ({ cells, skip: looksLikeSectionRow(cells) }));
-  const tagCol = Math.max(0, names.findIndex((n) => TAG_HEADER.test(n)));
-  return { headers: names, rows, tagCol };
+  const tagCol = names.findIndex((n) => TAG_HEADER.test(n)); // -1: none
+  // sum[i]: true/false once someone chooses whether to total a column, else null.
+  return { title, headers: names, rows, tagCol, sum: names.map(() => null) };
 }
 
 // Adds a second boxed area (schedule continued elsewhere) under the first. Its
@@ -64,6 +75,7 @@ export function appendGrid(table, grid) {
   return {
     ...table,
     headers,
+    sum: headers.map((_, i) => table.sum?.[i] ?? null),
     rows: table.rows.concat(added.rows).map((r) => ({ ...r, cells: pad(r.cells) })),
   };
 }
@@ -71,6 +83,7 @@ export function appendGrid(table, grid) {
 export function removeColumn(table, col) {
   const drop = (arr) => arr.filter((_, i) => i !== col);
   table.headers = drop(table.headers);
+  if (table.sum) table.sum = drop(table.sum);
   for (const row of table.rows) row.cells = drop(row.cells);
   if (table.tagCol > col || table.tagCol >= table.headers.length) table.tagCol = Math.max(0, table.tagCol - 1);
 }
@@ -109,13 +122,69 @@ export function duplicateTags(table) {
   const seen = new Set();
   const dupes = new Set();
   for (const row of table.rows) {
-    const tag = !row.skip && row.cells[table.tagCol].trim();
+    const tag = !row.skip && row.cells[table.tagCol]?.trim();
     if (!tag) continue;
     if (seen.has(tag)) dupes.add(tag);
     seen.add(tag);
   }
   return [...dupes].sort(compare);
 }
+
+// ---------- Column totals ----------
+
+const QUANTITY_HEADER = /(^|[^a-z])(s\.?f\.?|sq\.? ?ft|square f[a-z]*|area|l\.?f\.?|lin\.? ?ft|s\.?y\.?|c\.?y\.?|qty|quantity|count)($|[^a-z])/i;
+const QUANTITY = /^[~±]?\s*(-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|-?\.\d+)\s*(s\.?f\.?|sq\.? ?ft\.?|l\.?f\.?|s\.?y\.?|c\.?y\.?|c\.?f\.?|ea\.?)?$/i;
+const NO_VALUE = /^(|-+|–|—|n\/?a)$/i;
+
+// {n, unit} for "1,234 SF" or "12"; null for text such as 3' - 0" or "VARIES".
+export function parseQuantity(value) {
+  const match = QUANTITY.exec(String(value).trim());
+  if (!match) return null;
+  const unit = (match[2] || '').replace(/[^a-z]/gi, '').toUpperCase();
+  return { n: Number(match[1].replace(/,/g, '')), unit: unit === 'SQFT' ? 'SF' : unit };
+}
+
+// A column is totalled on its own when its values carry units, or its header
+// says it's a quantity and the values are numbers. Door and room numbers aren't.
+function looksLikeQuantity(table, col) {
+  if (col === table.tagCol) return false;
+  const values = table.rows.filter((r) => !r.skip).map((r) => r.cells[col].trim()).filter((v) => !NO_VALUE.test(v));
+  const parsed = values.map(parseQuantity).filter(Boolean);
+  if (!parsed.length || parsed.length < values.length * 0.6) return false;
+  return QUANTITY_HEADER.test(table.headers[col]) || parsed.filter((p) => p.unit).length >= values.length * 0.6;
+}
+
+export function isSummed(table, col) {
+  return table.sum?.[col] ?? looksLikeQuantity(table, col);
+}
+
+export function toggleSum(table, col) {
+  const next = !isSummed(table, col);
+  table.sum = table.headers.map((_, i) => table.sum?.[i] ?? null);
+  table.sum[col] = next;
+}
+
+// Total of one column over the given rows. `ignored` counts values that have
+// something in them but aren't numbers, so a short total is never silent.
+export function columnTotal(rows, col) {
+  let total = 0;
+  let ignored = 0;
+  const units = new Set();
+  for (const row of rows) {
+    const value = row.cells[col].trim();
+    if (row.skip || NO_VALUE.test(value)) continue;
+    const q = parseQuantity(value);
+    if (!q) ignored += 1;
+    else {
+      total += q.n;
+      if (q.unit) units.add(q.unit);
+    }
+  }
+  const [unit = ''] = units;
+  return { total: Math.round(total * 100) / 100, unit: units.size === 1 ? unit : '', mixed: units.size > 1, ignored };
+}
+
+export const formatTotal = (t) => `${t.total.toLocaleString()}${t.unit ? ` ${t.unit}` : ''}`;
 
 export function toCsv(headers, rows) {
   const cell = (value) => {

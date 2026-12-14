@@ -1,4 +1,4 @@
-/* Take-offs "Door schedule" tool (public/js/schedule.js). */
+/* Take-offs schedule scanner (public/js/schedule.js). */
 .schedule-capture {
   position: absolute;
   inset: 0;
@@ -41,7 +41,6 @@
   height: 62vh;
   min-width: 320px;
   min-height: 240px;
-  resize: both;
   overflow: hidden;
   background: var(--surface);
   color: var(--text);
@@ -84,7 +83,35 @@
 .schedule-col-tools { display: flex; gap: 2px; margin-top: 2px; }
 .schedule-col-tools button { padding: 0 6px; font-size: 11px; line-height: 18px; }
 .schedule-col-tools button.active { background: var(--accent); color: #fff; }
-.schedule-window td { min-width: 32px; white-space: nowrap; } /* one line per door; scroll sideways for long remarks */
+.schedule-window td { min-width: 32px; white-space: nowrap; } /* one line per entry; scroll sideways for long remarks */
 .schedule-window td.schedule-tag-col { font-weight: 600; background: var(--accent-light); }
 .schedule-window tr.schedule-skipped td { color: var(--muted); font-style: italic; }
+.schedule-window tfoot { position: sticky; bottom: 0; z-index: 1; }
+.schedule-window tfoot td { font-weight: 700; background: var(--bg); border-top: 2px solid var(--border); }
+.schedule-footer { padding-right: 28px; } /* clear of the resize corner */
+.schedule-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 58%, transparent 58%, transparent 68%, var(--muted) 68%, var(--muted) 76%, transparent 76%, transparent 86%, var(--muted) 86%, var(--muted) 94%, transparent 94%);
+}
+.schedule-toolbar .schedule-name { width: 260px; }
+.schedule-save { background: var(--accent); border-color: var(--accent); color: #fff; }
+.schedule-save:disabled { opacity: 0.5; }
+.schedule-stale { padding: 6px 12px; background: var(--warn-bg); }
+/* A saved schedule's box on the sheet. */
+#schedule-box-layer .schedule-saved-box {
+  fill: rgba(147, 51, 234, 0.07);
+  stroke: rgba(147, 51, 234, 0.9);
+  stroke-width: 2;
+  stroke-dasharray: 8 5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+  cursor: pointer;
+}
+#schedule-box-layer .schedule-saved-box:hover { fill: rgba(147, 51, 234, 0.18); }
 .schedule-warning { padding: 1px 8px; border-radius: 4px; background: var(--warn-bg); }

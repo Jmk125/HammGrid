@@ -519,3 +519,18 @@ CREATE INDEX IF NOT EXISTS idx_ocr_regions_scope ON ocr_regions(project_id, scop
 CREATE INDEX IF NOT EXISTS idx_take_off_items_project ON take_off_items(project_id);
 CREATE INDEX IF NOT EXISTS idx_take_off_instances_item ON take_off_instances(item_id);
 CREATE INDEX IF NOT EXISTS idx_take_off_instances_sheet ON take_off_instances(sheet_id);
+
+-- Schedules scanned off drawings (Take-offs schedule scanner). areas is JSON
+-- [{sheet_id, version_id, box:{x0,y0,x1,y1}}] with the box as page fractions;
+-- data is the table itself as JSON.
+CREATE TABLE IF NOT EXISTS take_off_schedules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  areas TEXT NOT NULL DEFAULT '[]',
+  data TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_take_off_schedules_project ON take_off_schedules(project_id);

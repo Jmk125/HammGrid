@@ -468,7 +468,7 @@ function setupZoomPan() {
     isPanBlocked: (e) => {
       if (overlayAlignActive) return true;
       if (freezeArmed || freezeDragStart) return true;
-      // Boxing a door schedule uses the left button only; right-drag still pans.
+      // Boxing a schedule uses the left button only; right-drag still pans.
       if (e.target.classList && e.target.classList.contains('schedule-capture')) return e.button !== 2;
       // Select-several only needs the left button, so right-drag still pans.
       if (markupsController && markupsController.isMultiSelecting()) return e.button !== 2;
@@ -2923,6 +2923,9 @@ const STANDARD_SCALES = [
 
 const TAKEOFF_COUNT_ICON =
   '<svg viewBox="0 0 20 20"><circle cx="5" cy="10" r="2.5" fill="currentColor"/><circle cx="13" cy="10" r="2.5" fill="currentColor"/><circle cx="17" cy="5" r="2" fill="currentColor" fill-opacity="0.5"/></svg>';
+
+const TAKEOFF_SCHEDULE_ICON =
+  '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="M2.5 8h15M2.5 12.25h15M7.5 8v8.5M12.5 8v8.5"/></svg>';
 
 // Marker glyphs drawn at each count-item click, and shown as the shape
 // picker in the naming modal - same viewBox/currentColor convention as
@@ -9515,7 +9518,7 @@ function renderTakeoffPane() {
   if (markupSvg) markupSvg.style.cursor = takeoffTool ? 'crosshair' : '';
   syncTakeoffOverlaySvgVisibility();
 
-  takeoffDoc().querySelectorAll('#takeoff-tool-grid .tool-btn').forEach((b) => {
+  takeoffDoc().querySelectorAll('#takeoff-tool-grid .tool-btn[data-tool]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === takeoffTool);
   });
 
@@ -10405,6 +10408,15 @@ async function setupTakeoffTools() {
     });
     grid.appendChild(btn);
   }
+  // Not a take-off item type (no data-tool, needs no scale): it reads a
+  // schedule off the sheet instead of measuring it.
+  const scheduleBtn = document.createElement('button');
+  scheduleBtn.type = 'button';
+  scheduleBtn.id = 'takeoff-schedule-btn';
+  scheduleBtn.className = 'tool-btn tool-icon-btn';
+  scheduleBtn.title = 'Schedule scanner - box a schedule to filter, count and total it';
+  scheduleBtn.innerHTML = TAKEOFF_SCHEDULE_ICON;
+  grid.appendChild(scheduleBtn);
 
   setupTakeoffTypeShortcut(grid, defs);
   setupTakeoffInteraction();
@@ -10416,6 +10428,8 @@ async function setupTakeoffTools() {
   setupActiveTakeoffContextMenu();
   const scheduleTool = createScheduleTool({
     projectId,
+    toggleButton: scheduleBtn,
+    getSheetId: () => sheetId,
     getVersionId: () => displayedVersionId,
     getSheetNumber: () => currentSheet && currentSheet.sheet_number,
     // Until the drawing has rendered, a box can't be placed on it accurately.
@@ -10423,6 +10437,10 @@ async function setupTakeoffTools() {
       if (overlayActive) return 'Leave overlay compare to box a schedule.';
       return currentPdfPage ? null : 'Wait for the drawing to finish loading.';
     },
+    // While a drawing tool is in use, a click on a saved schedule's box is the tool's.
+    isBusy: () =>
+      !!(overlayActive || freezeArmed || takeoffTool || activeTakeoffItemId || activeAssemblyId || editingInstance || measureTool) ||
+      !!(markupsController && (markupsController.isToolActive() || markupsController.isMultiSelecting())),
     onArm: () => {
       if (takeoffTool || activeTakeoffItemId || activeAssemblyId) stopTakeoff();
       exitTakeoffEditMode();
@@ -10433,7 +10451,8 @@ async function setupTakeoffTools() {
       if (markupsController) markupsController.forceSelectTool();
     },
   });
-  document.getElementById('takeoff-schedule-btn').addEventListener('click', () => scheduleTool.toggle());
+  scheduleBtn.addEventListener('click', () => scheduleTool.toggle());
+  scheduleTool.init(Number(params.get('scheduleId')) || null);
   document.getElementById('takeoff-search').addEventListener('input', (e) => {
     takeoffSearchTerm = e.target.value.trim().toLowerCase();
     renderTakeoffPane();

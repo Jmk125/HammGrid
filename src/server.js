@@ -33,6 +33,7 @@ const takeoffTemplateFoldersRoutes = require('./routes/takeoffTemplateFolders.ro
 const scaleZonesRoutes = require('./routes/scaleZones.routes');
 const takeoffAssemblyTemplatesRoutes = require('./routes/takeoffAssemblyTemplates.routes');
 const takeoffAssembliesRoutes = require('./routes/takeoffAssemblies.routes');
+const schedulesRoutes = require('./routes/schedules.routes');
 const markupByIdRoutes = require('./routes/markupById.routes');
 const flagsRoutes = require('./routes/flags.routes');
 const flagsCombinedRoutes = require('./routes/flagsCombined.routes');
@@ -95,6 +96,7 @@ app.use('/api/projects/:projectId/take-off-folders', takeoffFoldersRoutes);
 app.use('/api/take-off-template-folders', takeoffTemplateFoldersRoutes);
 app.use('/api/take-off-assembly-templates', takeoffAssemblyTemplatesRoutes);
 app.use('/api/projects/:projectId/take-off-assemblies', takeoffAssembliesRoutes);
+app.use('/api/projects/:projectId/schedules', schedulesRoutes);
 app.use('/api/sheet-versions', sheetVersionsRoutes);
 app.use('/api/projects/:projectId/documents', documentsRoutes);
 app.use('/api/documents', documentFilesRoutes);

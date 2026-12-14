@@ -33,6 +33,7 @@
               <button type="button" data-view="compare">Compare</button>
               <button type="button" data-view="templates">Templates</button>
               <button type="button" data-view="assemblies">Assemblies</button>
+              <button type="button" data-view="schedules">Schedules</button>
             </div>
           </div>
         </div>
@@ -88,6 +89,17 @@
             <tbody></tbody>
           </table>
           <p class="muted" id="takeoff-assembly-templates-empty-msg" style="display:none;">No assembly templates yet.</p>
+        </div>
+
+        <div class="card" id="takeoff-schedules-view" style="display:none;">
+          <p class="muted">Schedules scanned from this project's drawings. To scan one, open its sheet and use the table tool under Take-offs.</p>
+          <table id="takeoff-schedules-table">
+            <thead>
+              <tr><th>Name</th><th>Sheet</th><th>Rows</th><th>Totals</th><th>Actions</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p class="muted" id="takeoff-schedules-empty-msg" style="display:none;">No saved schedules yet.</p>
         </div>
       </main>
     </div>
