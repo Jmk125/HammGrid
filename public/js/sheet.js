@@ -145,6 +145,7 @@ let overlayLayers = { a: null, b: null, showA: true, showB: true };
 // instead of re-fetching both preview images from the network every frame.
 let overlayImages = { a: null, b: null };
 let overlayTransform = { a: { tx: 0, ty: 0, rotation: 0 }, b: { tx: 0, ty: 0, rotation: 0 } };
+let overlayTintedCache = {};
 let overlayAlignActive = false;
 let overlayAlignTarget = 'b';
 let overlayDrag = null;
@@ -2073,6 +2074,46 @@ async function loadOverlayImages() {
     loadImage(`/api/sheet-versions/${overlayLayers.b}/preview`),
   ]);
   overlayImages = { a: imgA, b: imgB };
+  overlayTintedCache = { a: null, b: null };
+}
+
+// Grayscale + tint is the expensive part of compositing and never changes
+// while dragging, so it's done once per layer here (at the preview's native
+// size) and reused every frame. Opaque: white is baked in, so the 'darken'
+// composite in computeOverlay behaves exactly as before.
+function buildLayerCanvas(key) {
+  const img = overlayImages[key];
+  // Pre-scaled to the canonical width once (high-quality resample), so each
+  // drag frame is a plain 1:1 pixel copy with no resampling.
+  const c = document.createElement('canvas');
+  c.width = overlayCanonicalWidth || img.naturalWidth;
+  c.height = Math.round((c.width * img.naturalHeight) / img.naturalWidth);
+  const cx = c.getContext('2d');
+  cx.fillStyle = 'white';
+  cx.fillRect(0, 0, c.width, c.height);
+  cx.imageSmoothingEnabled = true;
+  cx.imageSmoothingQuality = 'high';
+  cx.filter = 'grayscale(1)';
+  cx.drawImage(img, 0, 0, c.width, c.height);
+  cx.filter = 'none';
+  return { c, cx };
+}
+
+function getTintedLayer(key, rgb) {
+  if (overlayTintedCache[key]) return overlayTintedCache[key];
+  const { c, cx } = buildLayerCanvas(key);
+  cx.globalCompositeOperation = 'lighten';
+  cx.fillStyle = rgb;
+  cx.fillRect(0, 0, c.width, c.height);
+  cx.globalCompositeOperation = 'source-over';
+  overlayTintedCache[key] = c;
+  return c;
+}
+
+function getGrayLayer(key) {
+  const cacheKey = `${key}-gray`;
+  if (!overlayTintedCache[cacheKey]) overlayTintedCache[cacheKey] = buildLayerCanvas(key).c;
+  return overlayTintedCache[cacheKey];
 }
 
 function overlayBaseKey() {
@@ -2111,55 +2152,27 @@ function computeOverlay({ fit = false } = {}) {
   // runs before enterOverlay() has snapshotted anything.
   const width = overlayCanonicalWidth || Math.max(imgA.naturalWidth, imgB.naturalWidth);
   const height = overlayCanonicalHeight || Math.max(imgA.naturalHeight, imgB.naturalHeight);
-  canvas.width = width;
-  canvas.height = height;
+  // Assigning width/height reallocates the canvas even when unchanged, which
+  // is costly every drag frame - only touch them when the size really differs.
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   // #markup-svg's viewBox is intentionally left untouched here - it should
   // already equal these same canonical dimensions from the last normal
   // renderPdf()/syncSheetLinkLayer() call, and every #markup-svg-based
-  // coordinate conversion (getMeasureSvgPoint - take-off tracing, the pin
-  // tool's drag-to-capture math) depends on it staying that way so geometry
-  // placed during overlay lands in the same spot once overlay exits.
+  // coordinate conversion depends on it staying that way.
 
-  // Draws the image centered on a same-size layer canvas, grayscaled via the
-  // native canvas filter (GPU-accelerated, no per-pixel JS), offset by the
-  // layer's drag (tx,ty) and rotated about its own center - identical to the
-  // old draw-at-(0,0) behavior when both previews are the same size (the
-  // common case), since centering then coincides with top-left anchoring.
-  function grayLayer(img, transform) {
-    const c = document.createElement('canvas');
-    c.width = width;
-    c.height = height;
-    const cx = c.getContext('2d');
-    cx.fillStyle = 'white';
-    cx.fillRect(0, 0, width, height);
-    cx.save();
-    cx.translate(width / 2 + transform.tx, height / 2 + transform.ty);
-    cx.rotate((transform.rotation * Math.PI) / 180);
-    // The preview image is generated at its own fixed resolution, independent
-    // of this sheet's RENDER_SCALE-derived canonical size - scale into
-    // canonical units so alignment offsets (tx/ty, already expressed in
-    // canonical units - see setupOverlayAlignDrag, which derives them from
-    // the canvas's own live pixel size) land in the right place.
-    const imgScale = width / img.naturalWidth;
-    cx.scale(imgScale, imgScale);
-    cx.filter = 'grayscale(1)';
-    cx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
-    cx.restore();
-    return c;
-  }
-
-  // Tints a grayscale layer by flooding one or two channels to full via a
-  // 'lighten' (per-channel max) blend - e.g. rgb(0,0,255) turns (gray,gray,gray)
-  // into (gray,gray,255), matching pyproc/overlay.py's R=gB,G=min(gA,gB),B=gA
-  // formula channel-for-channel (see the darken step below) without ever
-  // touching pixels from JS.
-  function tint(layerCanvas, rgb) {
-    const cx = layerCanvas.getContext('2d');
-    cx.globalCompositeOperation = 'lighten';
-    cx.fillStyle = rgb;
-    cx.fillRect(0, 0, width, height);
-    cx.globalCompositeOperation = 'source-over';
-    return layerCanvas;
+  // Draws a cached (already grayscaled/tinted) layer centered, offset by the
+  // layer's (tx,ty) and rotated about its own center, scaled from the
+  // preview's native size into canonical units.
+  function drawLayer(ctx, layerCanvas, transform) {
+    // Whole-pixel offsets keep this a straight blit (rotation is always a
+    // multiple of 90 degrees); the stored tx/ty stay fractional.
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.translate(Math.round(width / 2 + transform.tx), Math.round(height / 2 + transform.ty));
+    ctx.rotate((transform.rotation * Math.PI) / 180);
+    ctx.drawImage(layerCanvas, -Math.round(layerCanvas.width / 2), -Math.round(layerCanvas.height / 2));
+    ctx.restore();
   }
 
   // The base layer (the version that was on screen when overlay started)
@@ -2182,20 +2195,17 @@ function computeOverlay({ fit = false } = {}) {
   ctx.fillRect(0, 0, width, height);
 
   if (showA && showB) {
-    // layerA = (255, gA, gA), layerB = (gB, gB, 255) - drawing layerA then
-    // darken-blending (per-channel min) layerB on top yields exactly
-    // (min(255,gB), min(gA,gB), min(gA,255)) = (gB, min(gA,gB), gA),
-    // entirely via native ops.
-    const layerA = tint(grayLayer(imgA, placement.a), 'rgb(255,0,0)');
-    const layerB = tint(grayLayer(imgB, placement.b), 'rgb(0,0,255)');
-    ctx.drawImage(layerA, 0, 0);
+    // tinted A = (255, gA, gA), tinted B = (gB, gB, 255); darken (per-channel
+    // min) of B over A yields (gB, min(gA,gB), gA) - same as before, but the
+    // grayscale/tint work is cached per layer.
+    drawLayer(ctx, getTintedLayer('a', 'rgb(255,0,0)'), placement.a);
     ctx.globalCompositeOperation = 'darken';
-    ctx.drawImage(layerB, 0, 0);
+    drawLayer(ctx, getTintedLayer('b', 'rgb(0,0,255)'), placement.b);
     ctx.globalCompositeOperation = 'source-over';
   } else if (showA) {
-    ctx.drawImage(grayLayer(imgA, placement.a), 0, 0);
+    drawLayer(ctx, getGrayLayer('a'), placement.a);
   } else if (showB) {
-    ctx.drawImage(grayLayer(imgB, placement.b), 0, 0);
+    drawLayer(ctx, getGrayLayer('b'), placement.b);
   }
   document.getElementById('pdf-status').textContent = '';
   if (fit) fitToView();
@@ -2318,6 +2328,7 @@ function wireOverlayControls() {
     overlayAlignActive = !overlayAlignActive;
     alignBtn.classList.toggle('active', overlayAlignActive);
     document.getElementById('zoom-wrap').classList.toggle('align-active', overlayAlignActive);
+    document.getElementById('overlay-adjusting-group').hidden = !overlayAlignActive;
   });
 
   document.getElementById('overlay-reset-btn').addEventListener('click', () => {
@@ -2401,7 +2412,7 @@ async function enterOverlay(aVersionId, bVersionId) {
         <label class="chip-toggle checked" id="overlay-toggle-a-chip"><input type="checkbox" id="overlay-toggle-a" checked><span class="dot"></span>A (red)</label>
         <label class="chip-toggle checked" id="overlay-toggle-b-chip"><input type="checkbox" id="overlay-toggle-b" checked><span class="dot"></span>B (blue)</label>
       </div>
-      <div class="overlay-controls-group">
+      <div class="overlay-controls-group" id="overlay-adjusting-group" hidden>
         <span class="overlay-controls-label">Adjusting</span>
         <div class="segmented" id="overlay-target-group">
           <button type="button" data-target="a">A</button>

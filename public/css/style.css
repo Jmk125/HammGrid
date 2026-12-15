@@ -2154,6 +2154,7 @@ tr.doc-selected { background: var(--accent-light); }
 
 .overlay-controls { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .overlay-controls-group { display: flex; align-items: center; gap: 8px; }
+.overlay-controls-group[hidden] { display: none; }
 .overlay-controls-label { font-size: 12px; font-weight: 600; color: var(--muted); }
 #overlay-toggle-a-chip.checked { background: #dc2626; border-color: #dc2626; color: #fff; }
 #overlay-toggle-b-chip.checked { background: #2563eb; border-color: #2563eb; color: #fff; }
