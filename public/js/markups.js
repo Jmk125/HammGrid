@@ -2026,7 +2026,7 @@ export function initMarkups({
     // sheet viewer passes onLinkDrawn, and the server limits creating links
     // to admin/editor, same as the photo pin above.
     ...(onLinkDrawn && (me.role === 'admin' || me.role === 'editor')
-      ? [{ tool: 'link', icon: TOOL_ICONS.link, title: 'Link - drag a box, then pick the drawing it opens' }]
+      ? [{ tool: 'link', icon: TOOL_ICONS.link, title: 'Link (L) - drag a box, then pick the drawing it opens' }]
       : []),
   ];
   const toolGrid = document.getElementById('tool-grid');
@@ -2053,6 +2053,16 @@ export function initMarkups({
       const tag = document.activeElement && document.activeElement.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       activateTool(activeTool === 'flag' ? 'select' : 'flag');
+    }
+    // "L" toggles the manual Link tool, same as clicking its icon. The tool
+    // only exists for admin/editor in the sheet viewer, so no button = no-op.
+    // Modifier combos (e.g. Ctrl+L = browser address bar) are left alone.
+    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!document.querySelector('.tool-btn[data-tool="link"]')) return;
+      const el = document.activeElement;
+      const tag = el && el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el && el.isContentEditable)) return;
+      activateTool(activeTool === 'link' ? 'select' : 'link');
     }
   });
   activateTool('select');
