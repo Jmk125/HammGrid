@@ -2516,9 +2516,9 @@ function openOverlayFlagModal(rect) {
     showToast('The overlay is still loading - try the flag again in a moment.', 'error');
     return;
   }
+  // Step 1: which drawing.
   openModal(`
     <h2>Which drawing is this flag on?</h2>
-    <input type="text" id="overlay-flag-desc" placeholder="Description (optional)">
     <div class="overlay-flag-choices">
       ${OVERLAY_SIDES.map(
         (s) => `<button type="button" class="overlay-flag-choice overlay-flag-choice-${s.key}" data-side="${s.key}">
@@ -2531,21 +2531,58 @@ function openOverlayFlagModal(rect) {
   document.querySelectorAll('.overlay-flag-choice').forEach((btn) => {
     const { key, name } = OVERLAY_SIDES.find((s) => s.key === btn.dataset.side);
     btn.querySelector('span').textContent = info[key].label;
-    btn.addEventListener('click', async () => {
-      const description = document.getElementById('overlay-flag-desc').value.trim();
-      const target = info[key];
-      // Comparing two versions of one sheet, the flag shows on every version,
-      // so position it against the current one when that's in the overlay.
-      let positionKey = key;
-      if (info.a.sheetId === info.b.sheetId) {
-        if (layers.a === currentSheet.current_version_id) positionKey = 'a';
-        else if (layers.b === currentSheet.current_version_id) positionKey = 'b';
-      }
-      const geometry = { ...overlayRectOnLayer(rect, positionKey), description, comment: '', tags: [], flagged_on: target.label };
-      closeModal();
-      const markup = await markupsController.createFlag(geometry, target);
-      if (markup) showToast(`Flag added to ${name}: ${target.label}. Exit the overlay to see it.`, 'success');
-    });
+    btn.addEventListener('click', () => openOverlayFlagDetails(rect, key, name, info, layers));
+  });
+}
+
+// Step 2: the same Description / Comment / Tags fields as the normal flag
+// popup. That popup hangs off a flag on the sheet being viewed, which a flag
+// on the other drawing isn't, so the flag is created when this is saved.
+function openOverlayFlagDetails(rect, key, name, info, layers) {
+  const target = info[key];
+  openModal(`
+    <h2>Flag on ${name}</h2>
+    <p class="overlay-flag-target" style="margin:0 0 8px;"></p>
+    <div class="overlay-flag-fields">
+      <input type="text" id="overlay-flag-desc" class="markup-popup-flag-desc" placeholder="Description">
+      <textarea id="overlay-flag-comment" class="markup-popup-flag-comment" rows="6" placeholder="Comment"></textarea>
+      <input type="text" id="overlay-flag-tags" class="markup-popup-flag-tag" placeholder="Tags (comma-separated)" list="overlay-flag-tag-options">
+    </div>
+    <datalist id="overlay-flag-tag-options"></datalist>
+    <div class="modal-actions">
+      <button type="button" id="modal-cancel">Cancel</button>
+      <button type="button" class="primary" id="overlay-flag-save">Save</button>
+    </div>
+  `);
+  document.querySelector('.overlay-flag-target').textContent = target.label;
+  document.getElementById('modal-cancel').addEventListener('click', closeModal);
+  document.getElementById('overlay-flag-desc').focus();
+  // Same tag suggestions the normal flag popup offers (tags already used in this project).
+  api('GET', `/api/projects/${projectId}/flags`)
+    .then(({ flags }) => {
+      const list = document.getElementById('overlay-flag-tag-options');
+      if (!list) return;
+      const tags = [...new Set(flags.flatMap((f) => f.geometry.tags || []))].sort();
+      list.innerHTML = tags.map((t) => `<option value="${t.replace(/"/g, '&quot;')}"></option>`).join('');
+    })
+    .catch(() => {});
+  document.getElementById('overlay-flag-save').addEventListener('click', async () => {
+    const description = document.getElementById('overlay-flag-desc').value.trim();
+    const comment = document.getElementById('overlay-flag-comment').value;
+    const tags = [
+      ...new Set(document.getElementById('overlay-flag-tags').value.split(',').map((t) => t.trim()).filter(Boolean)),
+    ];
+    // Comparing two versions of one sheet, the flag shows on every version,
+    // so position it against the current one when that's in the overlay.
+    let positionKey = key;
+    if (info.a.sheetId === info.b.sheetId) {
+      if (layers.a === currentSheet.current_version_id) positionKey = 'a';
+      else if (layers.b === currentSheet.current_version_id) positionKey = 'b';
+    }
+    const geometry = { ...overlayRectOnLayer(rect, positionKey), description, comment, tags, flagged_on: target.label };
+    closeModal();
+    const markup = await markupsController.createFlag(geometry, target);
+    if (markup) showToast(`Flag added to ${name}: ${target.label}. Exit the overlay to see it.`, 'success');
   });
 }
 
