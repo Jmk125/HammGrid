@@ -1310,6 +1310,10 @@ function openTemplateModal(template) {
     <div class="field" id="template-color-field">
       <label>Color</label>
       <input type="color" id="template-color" value="${template ? template.color : nextTemplateColor()}">
+      <label style="display:flex;align-items:center;justify-content:flex-start;gap:8px;margin-top:8px;font-weight:normal;text-align:left;cursor:pointer;">
+        <input type="checkbox" id="template-random-color" style="width:auto;flex:none;margin:0;" ${template && template.random_color ? 'checked' : ''}>
+        Pick a random color each time this template is used
+      </label>
     </div>
     <div id="template-advanced-root"></div>
     <div id="template-color-rule-root"></div>
@@ -1363,6 +1367,7 @@ function openTemplateModal(template) {
       type: selectedType,
       color: colorRule.currentColor() || document.getElementById('template-color').value,
       color_rule: colorRule.getValue(),
+      random_color: document.getElementById('template-random-color').checked,
       shape: selectedType === 'count' ? document.getElementById('template-shape').value : null,
       properties,
       formula: formula || null,

@@ -399,6 +399,8 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_take_off_items_source ON take_off_items(
 // plain manual color. Items get their own copy from the template they came from.
 addColumnIfMissing('take_off_items', 'color_rule', 'TEXT');
 addColumnIfMissing('take_off_templates', 'color_rule', 'TEXT');
+// 1 = each use of the template picks a fresh random color (see sheet.js's template picker).
+addColumnIfMissing('take_off_templates', 'random_color', 'INTEGER NOT NULL DEFAULT 0');
 
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_sheet ON markups(sheet_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_markups_document ON markups(document_id)');

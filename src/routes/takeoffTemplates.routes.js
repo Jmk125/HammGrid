@@ -52,8 +52,8 @@ router.post('/', requireTakeoff, (req, res) => {
 
   const result = db
     .prepare(
-      `INSERT INTO take_off_templates (name, type, shape, color, properties, formula, output_label, folder_id, created_by, color_rule)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO take_off_templates (name, type, shape, color, properties, formula, output_label, folder_id, created_by, color_rule, random_color)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       name.trim(),
@@ -65,7 +65,8 @@ router.post('/', requireTakeoff, (req, res) => {
       output_label ? String(output_label ?? '').trim() || null : null,
       folderResult.folderId,
       req.session.user.id,
-      rule ? JSON.stringify(rule) : null
+      rule ? JSON.stringify(rule) : null,
+      req.body.random_color ? 1 : 0
     );
 
   const template = db.prepare('SELECT * FROM take_off_templates WHERE id = ?').get(result.lastInsertRowid);
@@ -98,7 +99,7 @@ router.patch('/:id', requireTakeoff, (req, res) => {
     ruleJson = ruleResult.rule ? JSON.stringify(ruleResult.rule) : null;
   }
   db.prepare(
-    'UPDATE take_off_templates SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ?, color_rule = ? WHERE id = ?'
+    'UPDATE take_off_templates SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ?, color_rule = ?, random_color = ? WHERE id = ?'
   ).run(
     name !== undefined && name.trim() ? name.trim() : template.name,
     color !== undefined ? color : template.color,
@@ -107,6 +108,7 @@ router.patch('/:id', requireTakeoff, (req, res) => {
     output_label !== undefined ? String(output_label ?? '').trim() || null : template.output_label,
     folderId,
     ruleJson,
+    req.body.random_color !== undefined ? (req.body.random_color ? 1 : 0) : template.random_color,
     template.id
   );
   const updated = db.prepare('SELECT * FROM take_off_templates WHERE id = ?').get(template.id);

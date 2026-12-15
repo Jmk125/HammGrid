@@ -11,6 +11,9 @@ export const parseColorRule = core.parse;
 // Inline style for a list swatch: the whole scale for a rule template.
 export function templateSwatchStyle(template) {
   const rule = core.parse(template.color_rule);
+  if (template.random_color && !rule) {
+    return 'background:conic-gradient(#e11d48,#f59e0b,#16a34a,#0ea5e9,#7c3aed,#e11d48);';
+  }
   return `background:${rule ? core.cssScale(rule, '135deg') : template.color};`;
 }
 

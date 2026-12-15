@@ -8627,6 +8627,35 @@ function nextTakeoffColor() {
   return hslToHex(hue, 65, 45);
 }
 
+// For templates set to "random color": tries a handful of random hues and
+// keeps the one furthest from the colors already used by this project's
+// items, so a random pick doesn't land on a near-duplicate.
+function hexToHue(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  if (d === 0) return null;
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60;
+  return h < 0 ? h + 360 : h;
+}
+function randomTakeoffColor() {
+  const used = takeoffItems.map((i) => hexToHue(i.color)).filter((h) => h !== null);
+  let best = Math.random() * 360;
+  let bestGap = -1;
+  for (let i = 0; i < 12; i++) {
+    const hue = Math.random() * 360;
+    const gap = used.length ? Math.min(...used.map((u) => Math.min(Math.abs(u - hue), 360 - Math.abs(u - hue)))) : 360;
+    if (gap > bestGap) {
+      best = hue;
+      bestGap = gap;
+    }
+  }
+  return hslToHex(best, 65, 45);
+}
+
 function hslToHex(h, s, l) {
   s /= 100;
   l /= 100;
@@ -9191,7 +9220,7 @@ async function openTemplatePickerModal() {
         closeModal();
         openTakeoffNamingModal(template.type, (item) => armNewlyCreatedTakeoffItem(item, template.type), {
           name: template.name,
-          color: template.color,
+          color: template.random_color ? randomTakeoffColor() : template.color,
           shape: template.shape,
           properties: parseTakeoffProperties(template.properties),
           formula: template.formula || '',
