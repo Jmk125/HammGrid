@@ -3115,6 +3115,10 @@ function toggleHideTakeoffItem(item) {
   if (hiddenTakeoffItemIds.has(item.id)) hiddenTakeoffItemIds.delete(item.id);
   else hiddenTakeoffItemIds.add(item.id);
   saveHiddenTakeoffItemIds();
+  // The shape being edited is drawn by the edit overlay, not the plain
+  // layer, so hiding its item has to drop out of edit mode or it stays on
+  // screen until the next click.
+  if (editingInstance && hiddenTakeoffItemIds.has(editingInstance.item_id)) exitTakeoffEditMode();
   renderTakeoffInstances();
   renderTakeoffPane();
 }
@@ -3216,6 +3220,7 @@ function toggleHideAllTakeoffs() {
     else hiddenTakeoffItemIds.add(item.id);
   }
   saveHiddenTakeoffItemIds();
+  if (editingInstance && hiddenTakeoffItemIds.has(editingInstance.item_id)) exitTakeoffEditMode();
   renderTakeoffInstances();
   renderTakeoffPane();
 }
@@ -8854,7 +8859,17 @@ function openTakeoffEditModal(item) {
       if (folderId !== item.folder_id) setDefaultTakeoffFolderId(projectId, folderId);
       closeModal();
       showToast('Take-off item updated.', 'success');
-      await loadTakeoffItems();
+      // Instances on the drawing carry a copy of the item's color/name, so
+      // they must be re-fetched too or the old color stays until a refresh.
+      await Promise.all([loadTakeoffItems(), loadSheetTakeoffInstances()]);
+      if (editingInstance && editingInstance.item_id === item.id) {
+        const fresh = sheetTakeoffInstances.find((i) => i.id === editingInstance.id);
+        if (fresh) {
+          editingInstance.item_color = fresh.item_color;
+          editingInstance.item_name = fresh.item_name;
+        }
+        renderTakeoffEditOverlay();
+      }
       renderTakeoffPane();
     } catch (err) {
       const errEl = document.getElementById('takeoff-edit-error');
