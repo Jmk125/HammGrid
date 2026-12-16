@@ -1215,6 +1215,22 @@ tr.doc-selected { background: var(--accent-light); }
 }
 .takeoff-item-row:hover { background: var(--accent-light); }
 .takeoff-item-row.active { background: var(--accent-light); font-weight: 600; }
+/* Selected row in the Take-offs pane: a brighter blue gradient plus a thin
+   outline, so it reads apart from the grey section bars above it. .running
+   (green) is declared later and still wins while placing. */
+.takeoff-items-list .takeoff-item-row.active:not(.running) {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--accent) 38%, var(--surface)),
+    color-mix(in srgb, var(--accent) 14%, var(--surface)));
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+:root[data-theme="dark"] .takeoff-items-list .takeoff-item-row.active:not(.running) {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--accent) 75%, var(--surface)),
+    color-mix(in srgb, var(--accent) 32%, var(--surface)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, #fff);
+}
+.takeoff-items-list .takeoff-item-row.active:not(.running) .muted { color: var(--text); opacity: 0.85; }
 .takeoff-item-text {
   flex: 1 1 auto;
   min-width: 0;
