@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HammGrid VR - sheet readability test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #15171c; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; left: 12px; top: 12px; max-width: 380px; padding: 10px 12px;
+    background: rgba(15, 17, 22, .82); color: #dfe3ea; font-size: 13px; line-height: 1.45;
+    border: 1px solid #3a3f4b; border-radius: 8px;
+  }
+  #hud h1 { font-size: 14px; margin: 0 0 6px; }
+  #hud p { margin: 4px 0; }
+  #hud kbd { background: #2a2e38; padding: 0 4px; border-radius: 3px; }
+  #hud label { display: inline-block; margin-top: 6px; padding: 4px 8px; border: 1px solid #5a6072; border-radius: 5px; cursor: pointer; }
+  #hud input[type=file] { display: none; }
+  #readout { color: #9fd0ff; }
+  #vrstatus { color: #f0c36a; }
+  #vrbtn { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/vendor/three/build/three.module.js",
+    "three/addons/": "/vendor/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="hud">
+  <h1>Sheet readability test</h1>
+  <p>Drag to look around. <kbd>Wheel</kbd> moves the sheet nearer or farther. <kbd>Shift</kbd>+<kbd>wheel</kbd> resizes it.</p>
+  <p>In the headset: right stick up/down = distance, left/right = size.</p>
+  <p id="readout"></p>
+  <p id="vrstatus"></p>
+  <label>Load a sheet image<input id="file" type="file" accept="image/*"></label>
+  <p>Or drop an image on the page, or use <kbd>?img=URL</kbd>.</p>
+</div>
+<div id="vrbtn"></div>
+<script type="module" src="/main.js"></script>
+</body>
+</html>

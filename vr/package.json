@@ -1,0 +1,12 @@
+{
+  "name": "hammgrid-vr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VR take-off room prototype. Standalone: does not touch the HammGrid server or data.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  }
+}
