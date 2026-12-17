@@ -10,7 +10,7 @@
 // note install() below fails closed: cache.addAll() rejects the whole
 // install if ANY url here 404s (e.g. a renamed/deleted page), so keep this
 // list in sync with public/ or the service worker stops updating entirely.
-const CACHE_NAME = 'app-shell-v64';
+const CACHE_NAME = 'app-shell-v66';
 
 const PRECACHE_URLS = [
   '/',
@@ -53,6 +53,7 @@ const PRECACHE_URLS = [
   '/js/fragmentPicker.js',
   '/js/paneOrder.js',
   '/js/earthwork.js',
+  '/js/earthworkCalc.js',
   '/js/takeoffAdvancedFields.js',
   '/js/takeoffColorRuleCore.js',
   '/js/takeoffColorRuleUI.js',
@@ -72,6 +73,7 @@ const PRECACHE_URLS = [
   '/js/scheduleModel.js',
   '/css/schedule.css',
   '/vendor/polygon-clipping/polygon-clipping.umd.min.js',
+  '/vendor/delaunator/delaunator.min.js',
   '/vendor/pdfjs/pdf.min.mjs',
   '/vendor/pdfjs/pdf.worker.min.mjs',
   '/manifest.webmanifest',

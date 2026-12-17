@@ -1,6 +1,12 @@
 # Earthwork (cut/fill) - design draft
 
-Status: draft, nothing built. Experimental feature.
+Status: phases 1 and 2 built (experimental). Phase 2 = holes, pads, removals, new
+sections, calculation (cut / fill / net, shrink and swell, removal and section
+quantities) and the colored cut/fill drawing. Breaklines were moved out of phase 2
+(not built yet). Next: the +/- grid and PDF export (phase 3), then existing and
+proposed on different sheets (phase 4). The math is in public/js/earthworkCalc.js
+and was checked against hand-calculated volumes (sloped planes, pads, removals,
+sections, holes).
 
 ## Goal
 

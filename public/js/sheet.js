@@ -7401,7 +7401,7 @@ function setupTakeoffCrosshair() {
   const vLine = document.getElementById('takeoff-crosshair-v');
   const hLine = document.getElementById('takeoff-crosshair-h');
   wrap.addEventListener('mousemove', (e) => {
-    if (!takeoffTool && !measureTool) {
+    if (!takeoffTool && !measureTool && !(earthwork && earthwork.isArmed())) {
       hideTakeoffCrosshair();
       return;
     }
@@ -10475,6 +10475,9 @@ async function setupEarthwork() {
     getSvgPoint: getMeasureSvgPoint,
     getRenderScale: () => currentRenderScale,
     getZoomScale: () => (zoomPan ? zoomPan.state.scale : 1),
+    getFeetPerInch: () => scaleFeetPerInch || null,
+    hasScaleZones: () => scaleZones.length > 0,
+    onDisarm: hideTakeoffCrosshair,
     showToast,
     promptModal,
     confirmModal,

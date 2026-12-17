@@ -33,7 +33,11 @@ function validateShape(body) {
     if (typeof elevation !== 'number' || !Number.isFinite(elevation)) return 'elevation must be a number';
   }
   if (elevation !== undefined && elevation !== null && !Number.isFinite(elevation)) return 'elevation must be a number';
-  if (thickness !== undefined && thickness !== null && !(Number.isFinite(thickness) && thickness >= 0)) {
+  if (kind === 'removal' || kind === 'section') {
+    if (!(typeof thickness === 'number' && Number.isFinite(thickness) && thickness > 0)) {
+      return 'thickness (inches) must be more than zero';
+    }
+  } else if (thickness !== undefined && thickness !== null && !(Number.isFinite(thickness) && thickness >= 0)) {
     return 'thickness must be zero or more';
   }
   if (label !== undefined && label !== null && typeof label !== 'string') return 'label must be text';
