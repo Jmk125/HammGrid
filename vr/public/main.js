@@ -156,21 +156,29 @@ function updateReadout() {
 }
 
 // Loading your own image (a rendered sheet preview, for example).
-function loadImageUrl(url) {
-  new THREE.TextureLoader().load(url, (tex) => {
-    const img = tex.image;
-    setTexture(tex, img.width / img.height, img.width);
-  });
+function loadImageUrl(url, name = '') {
+  const status = document.getElementById('vrstatus');
+  status.textContent = `Loading ${name || 'image'}...`;
+  new THREE.TextureLoader().load(
+    url,
+    (tex) => {
+      const img = tex.image;
+      setTexture(tex, img.width / img.height, img.width);
+      status.textContent = `Loaded ${name || 'image'}: ${img.width} x ${img.height} px.`;
+    },
+    undefined,
+    () => { status.textContent = `Could not load ${name || 'that file'}. Images only (WebP, PNG, JPG), not PDF.`; },
+  );
 }
 document.getElementById('file').addEventListener('change', (e) => {
   const f = e.target.files[0];
-  if (f) loadImageUrl(URL.createObjectURL(f));
+  if (f) loadImageUrl(URL.createObjectURL(f), f.name);
 });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0];
-  if (f && f.type.startsWith('image/')) loadImageUrl(URL.createObjectURL(f));
+  if (f) loadImageUrl(URL.createObjectURL(f), f.name);
 });
 
 // Desktop controls: drag to look, wheel for distance, shift+wheel for size.

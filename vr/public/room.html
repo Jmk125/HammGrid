@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HammGrid VR - room prototype</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #15171c; overflow: hidden; font-family: system-ui, sans-serif; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; left: 12px; top: 12px; max-width: 360px; padding: 10px 12px;
+    background: rgba(15, 17, 22, .82); color: #dfe3ea; font-size: 12.5px; line-height: 1.45;
+    border: 1px solid #3a3f4b; border-radius: 8px;
+  }
+  #hud h1 { font-size: 14px; margin: 0 0 6px; }
+  #hud p { margin: 4px 0; }
+  #hud kbd { background: #2a2e38; padding: 0 4px; border-radius: 3px; }
+  #hud a { color: #9fd0ff; }
+  #hudToggle { position: fixed; left: 12px; bottom: 12px; font-size: 12px; }
+  #vrbtn { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); }
+  #status { color: #f0c36a; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/vendor/three/build/three.module.js",
+    "three/addons/": "/vendor/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="hud">
+  <h1>Room prototype</h1>
+  <p><b>Desktop:</b> mouse points and clicks. Right-drag or arrow keys to look. Drag a window's title bar to move it (wheel = nearer/farther). Wheel over a window resizes it.</p>
+  <p><kbd>H</kbd> hide nav bar &nbsp; <kbd>M</kbd> gaze-warp mouse mode &nbsp; <kbd>N</kbd> new window &nbsp; <kbd>Del</kbd> close selected &nbsp; <kbd>Tab</kbd> next window</p>
+  <p><b>Headset:</b> trigger clicks, grip grabs a window, stick (while holding) = distance and size.</p>
+  <p id="status"></p>
+  <p><a href="/">Step 1: sheet readability test</a></p>
+</div>
+<div id="vrbtn"></div>
+<script type="module" src="/room.js"></script>
+</body>
+</html>

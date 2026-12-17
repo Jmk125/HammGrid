@@ -37,6 +37,27 @@ Browsers only allow VR on a secure connection: https, or `http://localhost`. Opt
 
 Do not commit `.pem` files (the repo's `.gitignore` already skips them).
 
+## Pages
+
+- `/` step 1: one sheet with a text-size test chart
+- `/room.html` step 2: the room prototype. Windows you can place, a nav bar that
+  follows you, take-off panes that follow the drawing you look at, Desk and Wall
+  layouts, Save. Sample data only.
+
+What to try at home, and what is verified so far: see `TESTING.md`.
+
+## Picking this up in a new Claude session
+
+Design concept and decisions so far (private doc, needs the owner's Claude login):
+https://claude.ai/artifact/5cjMxZ7SPd5zVMuY8cu5sH
+
+Status: steps 1 and 2 are written and were only checked in a desktop browser.
+Nothing has been tried in a headset. Test results go through `TESTING.md`. The
+sample data in `charts.js` stands in for real HammGrid sheets and take-offs;
+connecting to the real server (and PDF.js rendering of sheets) is not built yet.
+Rules from the repo's `CLAUDE.md` still apply: keep changes inside `vr/` unless
+asked, never touch `data/`, `.env` or the certs.
+
 ## What is here so far
 
 - Step 1: one sheet floating in front of you with a built-in text-size test chart.
