@@ -2366,3 +2366,35 @@ tr.takeoff-drop-target > td { background: var(--accent-light); box-shadow: inset
 .overlay-flag-fields .markup-popup-flag-comment,
 .overlay-flag-fields .markup-popup-flag-tag { width: 100%; max-width: 100%; }
 .overlay-flag-fields .markup-popup-flag-comment { resize: vertical; }
+
+/* ---------- Earthwork (experimental cut/fill) ---------- */
+#earthwork-layer { pointer-events: none; }
+.earthwork-tag {
+  margin-left: 6px; padding: 1px 6px; border-radius: 8px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em; background: #f59e0b; color: #1f2937;
+}
+.earthwork-exp { font-size: 12px; margin: 0 0 8px; }
+.earthwork-badge {
+  position: fixed; z-index: 9999; pointer-events: none; color: #fff;
+  font: 700 18px/1 system-ui, sans-serif; padding: 5px 9px; border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+}
+.earthwork-elev { margin-top: 10px; }
+.earthwork-elev label { display: block; font-size: 12px; margin-bottom: 4px; }
+.earthwork-elev input { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; text-align: center; }
+.earthwork-summary { margin-top: 6px; }
+.earthwork-group-head { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.earthwork-group-head .icon-btn { margin-left: auto; font-size: 12px; }
+.earthwork-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.earthwork-row { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 16px; }
+.earthwork-row .muted { margin-left: auto; }
+.earthwork-empty { padding-left: 16px; font-size: 12px; }
+
+.earthwork-hit { cursor: pointer; }
+.earthwork-handle { cursor: move; }
+.earthwork-sel {
+  margin-top: 10px; padding: 8px 10px; border: 2px solid #facc15; border-radius: 8px;
+}
+.earthwork-sel label { display: block; font-size: 12px; margin: 6px 0 4px; }
+.earthwork-sel input { flex: 1; min-width: 0; font-size: 18px; font-weight: 700; text-align: center; }
+.earthwork-hint { font-size: 11px; margin: 8px 0 0; }

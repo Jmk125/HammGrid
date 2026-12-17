@@ -6,13 +6,16 @@ export const PANE_SECTIONS = [
   { id: 'reference', label: 'Reference' },
   { id: 'measure', label: 'Measure' },
   { id: 'takeoffs', label: 'Take-offs', needsTakeoff: true },
+  { id: 'earthwork', label: 'Earthwork (experimental)', needsEarthwork: true },
 ];
 
 // Saved order -> full list of section ids the user is allowed to see. Unknown
 // ids are dropped; sections missing from the saved list (e.g. added later)
 // keep their default relative position at the end.
-export function resolvePaneOrder(saved, canTakeoff) {
-  const allowed = PANE_SECTIONS.filter((s) => canTakeoff || !s.needsTakeoff).map((s) => s.id);
+export function resolvePaneOrder(saved, canTakeoff, canEarthwork = false) {
+  const allowed = PANE_SECTIONS.filter(
+    (s) => (canTakeoff || !s.needsTakeoff) && (canEarthwork || !s.needsEarthwork)
+  ).map((s) => s.id);
   const out = [];
   if (Array.isArray(saved)) {
     for (const id of saved) if (allowed.includes(id) && !out.includes(id)) out.push(id);

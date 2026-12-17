@@ -39,7 +39,8 @@ async function save(patch) {
   if (magnifierCornerInput) magnifierCornerInput.checked = true;
 
   const canTakeoffs = me.role === 'admin' || !!me.can_takeoff;
-  let paneOrder = resolvePaneOrder(settings.paneSectionOrder, canTakeoffs);
+  const canEarthwork = me.role === 'admin' || !!me.can_earthwork;
+  let paneOrder = resolvePaneOrder(settings.paneSectionOrder, canTakeoffs, canEarthwork);
   const paneListEl = document.getElementById('pane-order-list');
   function renderPaneOrder() {
     paneListEl.innerHTML = '';
@@ -71,7 +72,7 @@ async function save(patch) {
   }
   renderPaneOrder();
   document.getElementById('pane-order-reset').addEventListener('click', () => {
-    paneOrder = resolvePaneOrder(null, canTakeoffs);
+    paneOrder = resolvePaneOrder(null, canTakeoffs, canEarthwork);
     renderPaneOrder();
     save({ paneSectionOrder: paneOrder });
   });

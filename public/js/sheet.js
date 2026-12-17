@@ -25,6 +25,7 @@ import { createScalePrompt, recentScales, rememberScale } from '/js/scalePrompt.
 import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from '/js/takeoffFormula.js';
 import { openFragmentPicker } from '/js/fragmentPicker.js';
 import { resolvePaneOrder } from '/js/paneOrder.js';
+import { createEarthwork } from '/js/earthwork.js';
 import { computeOmitHoles } from '/js/takeoffOmit.js';
 import { createTakeoffHistory } from '/js/takeoffHistory.js';
 import { createSheetFind } from '/js/sheetFind.js';
@@ -94,6 +95,7 @@ const pinnedDetails = createPinnedDetails({
 });
 let canManage = false;
 let canTakeoff = false;
+let earthwork = null; // experimental cut/fill tool (earthwork.js); null unless the user has access
 let isAdmin = false;
 let magnifierLens = null; // set up by setupMagnifierLens() - see its return value
 let magnifierCorner = 'bottom-left'; // from user settings, read in init()
@@ -382,7 +384,8 @@ function setupPaneSectionOrder(me) {
   const body = document.getElementById('pane-body');
   const composite = document.getElementById('section-composite');
   const canTakeoffs = me.role === 'admin' || !!me.can_takeoff;
-  const order = resolvePaneOrder(me.settings && me.settings.paneSectionOrder, canTakeoffs);
+  const canEarthworks = me.role === 'admin' || !!me.can_earthwork;
+  const order = resolvePaneOrder(me.settings && me.settings.paneSectionOrder, canTakeoffs, canEarthworks);
   for (const id of order) body.insertBefore(document.getElementById(`section-${id}`), composite);
 
   const sections = () => order.map((id) => document.getElementById(`section-${id}`));
@@ -475,6 +478,12 @@ function setupZoomPan() {
       if (markupsController && markupsController.isMultiSelecting()) return e.button !== 2;
       if (markupsController && markupsController.isToolActive()) return true;
       if (measureTool) return true;
+      // Earthwork tracing: left places points, right-drag pans (same as take-offs).
+      if (earthwork && earthwork.isArmed()) return e.button !== 2;
+      // Earthwork shapes: dragging a point's handle edits it, anything else on the layer still pans.
+      if (e.target.closest && e.target.closest('#earthwork-layer')) {
+        return e.target.classList.contains('earthwork-handle') && e.button !== 2;
+      }
       // Same rule as takeoffTool below - left is reserved for point/segment/
       // marquee/brush interaction, but right-click has nothing else claiming
       // it during editing (it opens "Copy selection to new item" on a
@@ -536,6 +545,7 @@ function setupZoomPan() {
       lastTakeoffRenderScale = state.scale;
       if (scaleChanged && sheetTakeoffInstances.length > 0) renderTakeoffInstances();
       if (editingInstance) renderTakeoffEditOverlay();
+      if (scaleChanged && earthwork) earthwork.resync();
     },
   });
 
@@ -1650,6 +1660,7 @@ function computeFinalViewport(page) {
 function syncOverlayToFinalViewport(viewport) {
   document.getElementById('markup-svg').setAttribute('viewBox', `0 0 ${viewport.width} ${viewport.height}`);
   if (canTakeoff) renderTakeoffInstances();
+  if (earthwork) earthwork.resync();
   if (markupsController) markupsController.resync();
 }
 
@@ -4944,6 +4955,7 @@ function setupMeasureTools() {
       const turningOn = measureTool !== def.tool;
       clearMeasure();
       deactivateTakeoff();
+      if (earthwork) earthwork.disarm();
       if (markupsController) markupsController.forceSelectTool();
       measureTool = turningOn ? def.tool : null;
       grid.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === measureTool));
@@ -10451,6 +10463,41 @@ function setupTakeoffTypeShortcut(grid, defs) {
   }
 }
 
+// Experimental cut/fill section (see earthwork.js and docs/earthwork.md). All
+// the tool's own logic lives there; this only hands it the viewer's coordinate
+// helpers and keeps the other tools from being armed at the same time.
+async function setupEarthwork() {
+  document.getElementById('section-earthwork').style.display = '';
+  earthwork = createEarthwork({
+    projectId,
+    sheetId,
+    getSvg: () => document.getElementById('markup-svg'),
+    getSvgPoint: getMeasureSvgPoint,
+    getRenderScale: () => currentRenderScale,
+    getZoomScale: () => (zoomPan ? zoomPan.state.scale : 1),
+    showToast,
+    promptModal,
+    confirmModal,
+    openModal,
+    closeModal,
+    onArm: () => {
+      if (overlayActive) {
+        showToast('Leave overlay compare to use Earthwork.', 'error');
+        return false;
+      }
+      clearMeasure();
+      stopMeasureTool();
+      deactivateTakeoff();
+      exitTakeoffEditMode();
+      if (markupsController) markupsController.forceSelectTool();
+      return true;
+    },
+    otherToolActive: () =>
+      !!(takeoffTool || measureTool || editingInstance || (markupsController && markupsController.isToolActive())),
+  });
+  await earthwork.init(document.getElementById('earthwork-pane-body'));
+}
+
 async function setupTakeoffTools() {
   document.getElementById('section-takeoffs').style.display = '';
   document.getElementById('sheet-pane').classList.add('pane-wide');
@@ -11155,6 +11202,7 @@ async function loadSheetOffline() {
   setupScaleZoneDrawInteraction();
   setupMeasureTools();
   if (canTakeoff) await setupTakeoffTools();
+  if (me.role === 'admin' || me.can_earthwork) await setupEarthwork();
 
   let documents = [];
   let folders = [];

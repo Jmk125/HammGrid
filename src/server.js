@@ -97,6 +97,7 @@ app.use('/api/take-off-template-folders', takeoffTemplateFoldersRoutes);
 app.use('/api/take-off-assembly-templates', takeoffAssemblyTemplatesRoutes);
 app.use('/api/projects/:projectId/take-off-assemblies', takeoffAssembliesRoutes);
 app.use('/api/projects/:projectId/schedules', schedulesRoutes);
+app.use('/api/projects/:projectId/earthwork', require('./routes/earthwork.routes'));
 app.use('/api/sheet-versions', sheetVersionsRoutes);
 app.use('/api/projects/:projectId/documents', documentsRoutes);
 app.use('/api/documents', documentFilesRoutes);

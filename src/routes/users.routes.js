@@ -8,9 +8,9 @@ const ROLES = ['admin', 'editor', 'viewer'];
 
 router.get('/', requireRole('admin'), (req, res) => {
   const users = db
-    .prepare('SELECT id, name, username, role, can_takeoff, created_at FROM users ORDER BY name')
+    .prepare('SELECT id, name, username, role, can_takeoff, can_earthwork, created_at FROM users ORDER BY name')
     .all();
-  res.json({ users: users.map((u) => ({ ...u, can_takeoff: !!u.can_takeoff })) });
+  res.json({ users: users.map((u) => ({ ...u, can_takeoff: !!u.can_takeoff, can_earthwork: !!u.can_earthwork })) });
 });
 
 router.post('/', requireRole('admin'), (req, res) => {
@@ -37,7 +37,7 @@ router.post('/', requireRole('admin'), (req, res) => {
 });
 
 router.put('/:id', requireRole('admin'), (req, res) => {
-  const { role, can_takeoff, password } = req.body;
+  const { role, can_takeoff, can_earthwork, password } = req.body;
   const targetId = Number(req.params.id);
 
   if (role !== undefined) {
@@ -58,6 +58,9 @@ router.put('/:id', requireRole('admin'), (req, res) => {
   if (role !== undefined) db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, targetId);
   if (can_takeoff !== undefined) {
     db.prepare('UPDATE users SET can_takeoff = ? WHERE id = ?').run(can_takeoff ? 1 : 0, targetId);
+  }
+  if (can_earthwork !== undefined) {
+    db.prepare('UPDATE users SET can_earthwork = ? WHERE id = ?').run(can_earthwork ? 1 : 0, targetId);
   }
   if (password) {
     db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(bcrypt.hashSync(password, 12), targetId);

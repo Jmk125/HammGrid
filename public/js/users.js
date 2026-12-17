@@ -20,6 +20,7 @@ async function load() {
       <td>${escapeHtml(u.username)}</td>
       <td></td>
       <td></td>
+      <td></td>
       <td class="muted">${escapeHtml(u.created_at)}</td>
       <td class="row"></td>`;
 
@@ -58,6 +59,23 @@ async function load() {
       }
     });
     takeoffCell.appendChild(takeoffCheck);
+
+    const earthworkCell = tr.children[4];
+    const earthworkCheck = document.createElement('input');
+    earthworkCheck.type = 'checkbox';
+    earthworkCheck.checked = u.can_earthwork;
+    earthworkCheck.title = 'Can use the experimental Earthwork (cut/fill) section (admins always can)';
+    earthworkCheck.disabled = u.role === 'admin';
+    earthworkCheck.addEventListener('change', async () => {
+      try {
+        await api('PUT', `/api/users/${u.id}`, { can_earthwork: earthworkCheck.checked });
+        showToast(`${u.name}'s access updated.`, 'success');
+      } catch (err) {
+        showToast(err.message, 'error');
+        earthworkCheck.checked = !earthworkCheck.checked;
+      }
+    });
+    earthworkCell.appendChild(earthworkCheck);
 
     const actions = tr.lastElementChild;
     const resetBtn = document.createElement('button');

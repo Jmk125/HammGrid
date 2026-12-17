@@ -534,3 +534,39 @@ CREATE TABLE IF NOT EXISTS take_off_schedules (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_take_off_schedules_project ON take_off_schedules(project_id);
+
+-- Earthwork (cut/fill) - experimental, gated per user by users.can_earthwork.
+-- One job per estimate; a project can have several (options, phases). Shapes
+-- are everything drawn for a job: contours / spot elevations / breaklines for
+-- the existing and proposed surfaces, the limit of work, pads, removal and new
+-- section areas. points is JSON [{x,y}...] in PDF points (1/72 in) of the
+-- sheet's page, so it doesn't depend on the viewer's render scale. Purely
+-- additive: nothing here is read by any other feature.
+CREATE TABLE IF NOT EXISTS earthwork_jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  contour_interval REAL NOT NULL DEFAULT 1,
+  grid_spacing REAL NOT NULL DEFAULT 25,
+  shrink_pct REAL NOT NULL DEFAULT 0,
+  swell_pct REAL NOT NULL DEFAULT 0,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_earthwork_jobs_project ON earthwork_jobs(project_id);
+
+CREATE TABLE IF NOT EXISTS earthwork_shapes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES earthwork_jobs(id) ON DELETE CASCADE,
+  sheet_id INTEGER NOT NULL REFERENCES sheets(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  surface TEXT,
+  elevation REAL,
+  thickness REAL,
+  label TEXT,
+  points TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_earthwork_shapes_job ON earthwork_shapes(job_id);
+CREATE INDEX IF NOT EXISTS idx_earthwork_shapes_sheet ON earthwork_shapes(sheet_id);

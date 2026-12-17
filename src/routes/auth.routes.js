@@ -30,6 +30,7 @@ router.post('/login', (req, res) => {
     username: user.username,
     role: user.role,
     can_takeoff: !!user.can_takeoff,
+    can_earthwork: !!user.can_earthwork,
     settings: parseSettings(user.settings),
   };
   res.json({ user: req.session.user });
@@ -48,7 +49,7 @@ router.get('/me', requireAuth, (req, res) => {
 
 const ALLOWED_THEMES = ['default', 'light', 'dark'];
 const ALLOWED_MAGNIFIER_CORNERS = ['bottom-left', 'bottom-right'];
-const PANE_SECTION_IDS = ['markup', 'reference', 'measure', 'takeoffs'];
+const PANE_SECTION_IDS = ['markup', 'reference', 'measure', 'takeoffs', 'earthwork'];
 
 router.put('/settings', requireAuth, (req, res) => {
   const { theme, darkCanvas, magnifierCorner, paneSectionOrder, showTakeoffBadges, showTips, takeoffLineWidth } = req.body || {};
