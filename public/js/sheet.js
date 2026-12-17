@@ -8776,6 +8776,7 @@ function openTakeoffNamingModal(type, onDone, prefill) {
       errEl.style.display = 'block';
       return;
     }
+    if (!(await advanced.commitPendingFolder())) return; // folder typed but not yet added
     const advancedResult = advanced.validate();
     if (!advancedResult.ok) return; // setupAdvancedFields already shows its own inline error
     const { properties, formula, outputLabel, folderId } = advanced.getValue();
@@ -8880,6 +8881,7 @@ function openTakeoffEditModal(item) {
 
   document.getElementById('modal-cancel').addEventListener('click', closeModal);
   document.getElementById('modal-save').addEventListener('click', async () => {
+    if (!(await advanced.commitPendingFolder())) return;
     const advancedResult = advanced.validate();
     if (!advancedResult.ok) return;
     const { properties, formula, outputLabel, folderId } = advanced.getValue();
@@ -9746,6 +9748,7 @@ function renderTakeoffPane() {
         <span class="takeoff-item-name">${escapeHtml(item.name)}</span>
         <span class="takeoff-item-total muted">${formatTakeoffQuantity(item, sheetTotal)}</span>
       </span>
+      ${(isSelected || isEditing || isArmed) && !isMultiSelected ? '<button type="button" class="icon-btn takeoff-row-edit-btn" data-action="edit" title="Edit properties &amp; formula">&#9998;</button>' : ''}
       ${takeoffRowRunButton(isArmed || isMultiSelected)}
       <button type="button" class="icon-btn takeoff-row-hide-btn" data-action="hide" title="${isHidden ? 'Unhide on this drawing' : 'Hide on this drawing'}">${isHidden ? EYE_OFF_SVG : '&#128065;'}</button>`;
     // A plain click behaves like clicking this item's shape on the drawing
@@ -9776,6 +9779,14 @@ function renderTakeoffPane() {
       if (isTakeoffItemRunning(item.id)) stopRunningTakeoffItem(item.id);
       else requestActivateItem(item);
     });
+    const rowEditBtn = row.querySelector('.takeoff-row-edit-btn');
+    if (rowEditBtn) {
+      rowEditBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openTakeoffEditModal(item);
+      });
+      rowEditBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+    }
     row.querySelector('[data-action="hide"]').addEventListener('click', (e) => {
       e.stopPropagation();
       toggleHideTakeoffItem(item);

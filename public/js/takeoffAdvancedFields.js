@@ -128,6 +128,7 @@ export function setupAdvancedFields(containerEl, initial = {}) {
   formulaInput.value = initial.formula || '';
   outputLabelInput.value = initial.outputLabel || '';
 
+  let commitPendingFolder = async () => true;
   let folders = hasFolders ? [...initial.folders] : [];
   const folderSelect = hasFolders ? containerEl.querySelector('#ta-folder') : null;
   function renderFolderOptions(selectedId) {
@@ -177,9 +178,18 @@ export function setupAdvancedFields(containerEl, initial = {}) {
       folderSelect.style.display = '';
       renderFolderOptions(folderSelect.dataset.prev);
     });
-    containerEl.querySelector('#ta-folder-new-add').addEventListener('click', async () => {
+    // Also called by the host modal's Save, so a name typed into the inline
+    // row is created even if the user never clicked the small Add button.
+    commitPendingFolder = async function () {
+      if (newRow.style.display === 'none') return true;
       const name = newNameInput.value.trim();
-      if (!name) return;
+      if (!name) {
+        // Nothing typed: just drop back to the previous selection.
+        newRow.style.display = 'none';
+        folderSelect.style.display = '';
+        renderFolderOptions(folderSelect.dataset.prev);
+        return true;
+      }
       const addBtn2 = containerEl.querySelector('#ta-folder-new-add');
       addBtn2.disabled = true;
       try {
@@ -192,8 +202,16 @@ export function setupAdvancedFields(containerEl, initial = {}) {
         newRow.style.display = 'none';
         folderSelect.style.display = '';
         renderFolderOptions(created ? created.id : folderSelect.dataset.prev);
+        return !!created;
       } finally {
         addBtn2.disabled = false;
+      }
+    };
+    containerEl.querySelector('#ta-folder-new-add').addEventListener('click', () => commitPendingFolder());
+    newNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitPendingFolder();
       }
     });
   }
@@ -398,5 +416,5 @@ export function setupAdvancedFields(containerEl, initial = {}) {
     }
   }
 
-  return { getValue, validate };
+  return { getValue, validate, commitPendingFolder: () => commitPendingFolder() };
 }

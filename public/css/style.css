@@ -1241,6 +1241,7 @@ tr.doc-selected { background: var(--accent-light); }
 .takeoff-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
 .takeoff-item-total { font-size: 0.85em; white-space: nowrap; }
 .takeoff-row-hide-btn { flex: 0 0 auto; font-size: 0.9em; }
+.takeoff-row-edit-btn { flex: 0 0 auto; font-size: 0.9em; }
 .takeoff-row-activate-btn { flex: 0 0 auto; font-size: 0.85em; color: #16a34a; }
 .takeoff-row-stop-btn { flex: 0 0 auto; font-size: 0.85em; color: #dc2626; }
 .takeoff-item-row.running { box-shadow: inset 4px 0 0 #16a34a; background: rgba(22, 163, 74, 0.18); font-weight: 600; }

@@ -1356,6 +1356,7 @@ function openTemplateModal(template) {
       errEl.style.display = 'block';
       return;
     }
+    if (!(await advanced.commitPendingFolder())) return;
     const advancedResult = advanced.validate();
     if (!advancedResult.ok) return;
     if (!colorRule.validate().ok) return;
@@ -1574,6 +1575,7 @@ function openEditModal(item) {
   });
   document.getElementById('modal-cancel').addEventListener('click', closeModal);
   document.getElementById('modal-save').addEventListener('click', async () => {
+    if (!(await advanced.commitPendingFolder())) return;
     const advancedResult = advanced.validate();
     if (!advancedResult.ok) return;
     const { properties, formula, outputLabel, folderId } = advanced.getValue();
