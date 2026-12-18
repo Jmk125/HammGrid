@@ -148,3 +148,8 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] Arm a take-off item (or a box tool), put the cursor in the drawing and HOLD the middle mouse button: the green crosshair turns red and the cursor moves at 20% speed, like HammGrid's hold-middle precision. Release and it speeds back up, staying where you left it. Left-click places a point while the cursor is slow.
 - [ ] With nothing armed, middle-drag still pans the drawing.
 - [ ] Not built yet: the hold-M magnifier lens, controlling the PC from inside the headset, audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
+
+## 19. Environment look
+
+- [ ] Outside passthrough the room has the HammGrid login-screen look: a light-blue grid on a blue floor that fades darker with distance into a dark-blue gradient sky with a faint glow low on one side. Major lines every 2.5 m, minor every 0.5 m. Passthrough still hides all of it.
+- [ ] Check the grid is not distracting while reading drawings, and that the floor and horizon seam looks right on the headset.

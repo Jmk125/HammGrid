@@ -40,12 +40,60 @@ renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x15171c);
+scene.background = new THREE.Color(0x0a1f33);
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 60);
 camera.position.set(0, 1.3, 0);
-const grid = new THREE.GridHelper(14, 28, 0x3a4050, 0x262a33);
+// Environment: the HammGrid login-screen look. A light-blue grid on a blue floor that
+// fades into a darker blue, under a dark-blue gradient sky. All drawn, no textures.
+const BG = new THREE.Color(0x0a1f33); // horizon blue; the floor fades into this
+const grid = new THREE.Group();
+{
+  const COL = (h) => new THREE.Color(h);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { uHorizon: { value: COL(0x0a1f33) }, uTop: { value: COL(0x040b15) }, uGlow: { value: COL(0x1f4f7d) } },
+    vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: `varying vec3 vDir; uniform vec3 uHorizon; uniform vec3 uTop; uniform vec3 uGlow;
+      void main(){
+        float h = clamp(vDir.y, 0.0, 1.0);
+        vec3 c = mix(uHorizon, uTop, pow(h, 0.55));
+        // soft glow low on the horizon toward one side, like the login screen's corner light
+        float g = pow(max(dot(normalize(vec3(vDir.x, 0.0, vDir.z)), normalize(vec3(-0.5, 0.0, -1.0))), 0.0), 3.0) * (1.0 - smoothstep(0.0, 0.5, h));
+        c = mix(c, uGlow, g * 0.35);
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(45, 32, 16), skyMat);
+  sky.renderOrder = -10;
+  sky.frustumCulled = false;
+  const floorMat = new THREE.ShaderMaterial({
+    uniforms: { uHorizon: { value: COL(0x0a1f33) }, uNear: { value: COL(0x133f68) }, uLine: { value: COL(0x8cc2f0) } },
+    vertexShader: 'varying vec2 vXZ; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vXZ = w.xz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: `varying vec2 vXZ; uniform vec3 uHorizon; uniform vec3 uNear; uniform vec3 uLine;
+      float lines(vec2 p, float cell){
+        vec2 q = p / cell;
+        vec2 f = abs(fract(q - 0.5) - 0.5) / max(fwidth(q), vec2(1e-4));
+        return 1.0 - min(min(f.x, f.y), 1.0);
+      }
+      void main(){
+        float d = length(vXZ);
+        vec3 base = mix(uNear, uHorizon, smoothstep(0.0, 22.0, d)); // lighter blue underfoot, darker away
+        float minor = lines(vXZ, 0.5) * 0.18;
+        float major = lines(vXZ, 2.5) * 0.45;
+        float a = max(minor, major) * (1.0 - smoothstep(6.0, 32.0, d));
+        vec3 c = mix(base, uLine, a);
+        c = mix(c, uHorizon, smoothstep(26.0, 44.0, d)); // melt into the horizon
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.002;
+  grid.add(sky, floor);
+}
 scene.add(grid);
-const BG = new THREE.Color(0x15171c);
 
 // ---------- state ----------
 const app = {
