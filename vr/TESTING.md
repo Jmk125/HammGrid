@@ -133,3 +133,12 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] Take-offs window > `Assemblies...`: lists the project's assemblies (the same ones as on the PC). `New assembly` makes one: name, then click each slot (Area, Top, Bottom, Left, Right edge) to cycle through the matching items (area item for Area, linear items for edges). Pencil edits, Delete asks twice. Deleting an assembly never touches items or shapes.
 - [ ] Play an assembly (or click its row), then click two opposite corners on the drawing. One box places the area and all four edges on their linked items. Stays armed for more boxes; `Stop` in the bar or Esc ends it. Ctrl+Z undoes a whole box.
 - [ ] Not built yet: assembly label editing and templates, editing scale zones, middle-mouse precision cursor, photos/other markup types, PC-window mirror window.
+
+## 17. PC screen window
+
+- [ ] On the PC open `https://localhost:8443/pad.html` and press `Share screen / window to the headset`. Pick the whole screen or just the Excel window.
+- [ ] In the headset, nav bar > `PC screen` opens a window showing it (a second press just selects the existing one). Make it bigger with `+` or the Up arrow while holding MOVE. Move, resize and Follow like any window.
+- [ ] To type into Excel: press `Esc` on the pad page (releases the VR mouse), click into Excel and work normally. You see your real cursor in the window. To get the VR mouse back, click the pad page and then its box. Typing into the PC screen window from the headset is not possible (a web page cannot drive the OS).
+- [ ] Reload the headset page: the screen reappears by itself while the PC page is still sharing. `Stop sharing` (or ending the share from the browser bar) blanks the window.
+- [ ] If the window stays on "No PC screen yet" with sharing on, Windows Firewall is probably blocking the browser's UDP: allow the browser on Private networks.
+- [ ] Not built yet: controlling the PC from inside the headset, audio, clipboard sharing, assembly label editing and templates, editing scale zones, middle-mouse precision cursor, photos/other markup types.

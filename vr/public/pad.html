@@ -19,6 +19,10 @@
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #c0392b; margin-right: 6px; }
   .dot.ok { background: #43a047; }
   #last { margin-top: 10px; font-family: ui-monospace, monospace; font-size: 13px; color: #7d8596; min-height: 1.4em; }
+  #share { margin-top: 18px; }
+  #shareBtn { font-size: 16px; padding: 10px 18px; border-radius: 8px; border: 0; background: #2f8fff; color: #fff; cursor: pointer; }
+  #shareBtn.on { background: #c0392b; }
+  #shareNote { font-size: 13px; }
   kbd { background: #2a2e38; padding: 0 5px; border-radius: 3px; }
 </style>
 </head>
@@ -31,6 +35,11 @@
     <p>Left button: click, place points, drag a window by its title bar. Middle or right button: pan the drawing. Wheel: zoom the drawing.
        Hold <kbd>Alt</kbd> to steer the window instead of the drawing. <kbd>Shift</kbd> snaps to 45 degrees.</p>
     <p>In the headset, look at the window you want, move the mouse, and click. Click a text box, then type.</p>
+  </div>
+  <div id="share">
+    <button id="shareBtn">Share screen / window to the headset</button>
+    <p id="shareNote">Pick the whole screen or just one window (Excel, say). It shows up in the headset as a "PC screen" window.
+       To use Excel with the real mouse and keyboard, press <kbd>Esc</kbd> here and click into Excel. To return to the headset mouse, click back on this page and then in the box above.</p>
   </div>
   <div id="conn"><span class="dot" id="dot"></span><span id="connText">Connecting...</span></div>
   <div id="last"></div>
@@ -56,7 +65,11 @@ function connect() {
   ws.onopen = setConn;
   ws.onclose = () => { headsets = 0; setConn(); setTimeout(connect, 1500); };
   ws.onmessage = (e) => {
-    try { const m = JSON.parse(e.data); if (m.t === 'peers') { headsets = m.headsets || 0; setConn(); } } catch (err) { /* ignore */ }
+    try {
+      const m = JSON.parse(e.data);
+      if (m.t === 'peers') { headsets = m.headsets || 0; setConn(); }
+      else if (m.t === 'rtc') onRtc(m);
+    } catch (err) { /* ignore */ }
   };
 }
 connect();
@@ -109,6 +122,79 @@ function keyMsg(e, down) {
 }
 document.addEventListener('keydown', (e) => keyMsg(e, true));
 document.addEventListener('keyup', (e) => keyMsg(e, false));
+
+// ---- screen sharing: this page captures the screen and streams it to the headset (WebRTC) ----
+const shareBtn = document.getElementById('shareBtn');
+let stream = null;
+let pc = null;
+
+function demoStream() { // ?demo: an animated canvas, for testing without picking a screen
+  const c = document.createElement('canvas');
+  c.width = 1280; c.height = 720;
+  const g = c.getContext('2d');
+  let n = 0;
+  setInterval(() => {
+    n++;
+    g.fillStyle = '#103a1f'; g.fillRect(0, 0, 1280, 720);
+    g.fillStyle = '#fff'; g.font = '64px Arial'; g.fillText('DEMO STREAM ' + n, 80, 200);
+    g.fillStyle = '#ffcc00'; g.fillRect((n * 8) % 1200, 400, 80, 80);
+    g.font = '28px Arial'; g.fillStyle = '#9fd0ff'; g.fillText('The quick brown fox jumps over the lazy dog 0123456789', 80, 320);
+  }, 33);
+  return c.captureStream(30);
+}
+
+async function makeOffer() {
+  if (!stream) return;
+  if (pc) { try { pc.close(); } catch (e) { /* already closed */ } }
+  pc = new RTCPeerConnection({ iceServers: [] });
+  for (const t of stream.getVideoTracks()) {
+    t.contentHint = 'detail'; // text and spreadsheet cells: keep sharp over smooth
+    const sender = pc.addTrack(t, stream);
+    try {
+      const p = sender.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      p.encodings[0].maxBitrate = 12000000;
+      p.degradationPreference = 'maintain-resolution';
+      await sender.setParameters(p);
+    } catch (e) { /* the browser may refuse; defaults are fine */ }
+  }
+  await pc.setLocalDescription(await pc.createOffer());
+  await new Promise((res) => {
+    if (pc.iceGatheringState === 'complete') return res();
+    const t = setTimeout(res, 2500);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+  });
+  send({ t: 'rtc', k: 'offer', sdp: pc.localDescription.sdp });
+}
+
+async function onRtc(m) {
+  if (m.k === 'hello') { if (stream) makeOffer(); }
+  else if (m.k === 'answer' && pc && typeof m.sdp === 'string') {
+    try { await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }); } catch (e) { /* stale answer */ }
+  }
+}
+
+function stopShare() {
+  if (stream) for (const t of stream.getTracks()) t.stop();
+  stream = null;
+  if (pc) { try { pc.close(); } catch (e) { /* already closed */ } pc = null; }
+  send({ t: 'rtc', k: 'stop' });
+  shareBtn.textContent = 'Share screen / window to the headset';
+  shareBtn.classList.remove('on');
+}
+
+shareBtn.addEventListener('click', async () => {
+  if (stream) { stopShare(); return; }
+  try {
+    stream = new URLSearchParams(location.search).has('demo')
+      ? demoStream()
+      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, cursor: 'always' }, audio: false });
+  } catch (e) { last.textContent = 'Screen share cancelled.'; return; }
+  stream.getVideoTracks()[0].addEventListener('ended', stopShare);
+  shareBtn.textContent = 'Stop sharing';
+  shareBtn.classList.add('on');
+  makeOffer();
+});
 </script>
 </body>
 </html>

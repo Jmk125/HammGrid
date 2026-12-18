@@ -24,10 +24,11 @@ const DIMS = {
   takeoffs: { cw: 1536, ch: 2048, w: 0.9 },
   documents: { cw: 1536, ch: 2048, w: 0.9 },
   flags: { cw: 1536, ch: 2048, w: 0.9 },
+  screen: { cw: 3072, ch: TB + 1728, w: 1.8 },
   nav: { cw: 3072, ch: 220, w: 1.5 },
   puck: { cw: 256, ch: 256, w: 0.09 },
 };
-const KIND_LABEL = { drawings: 'Drawings', takeoffs: 'Take-offs', documents: 'Documents', flags: 'Flags' };
+const KIND_LABEL = { drawings: 'Drawings', takeoffs: 'Take-offs', documents: 'Documents', flags: 'Flags', screen: 'PC screen' };
 
 // ---------- three.js basics ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -182,6 +183,7 @@ class Win {
     this.tex.dispose();
     this.mesh.geometry.dispose();
     this.frame.geometry.dispose();
+    if (this.vid) { this.vid.geometry.dispose(); this.vid.material.dispose(); }
     if (this.pane) { this.pane.geometry.dispose(); this.pane.material.dispose(); this.over.geometry.dispose(); this.over.material.dispose(); this.overTex.dispose(); }
   }
 }
@@ -302,6 +304,7 @@ function drawWin(w) {
   g.fillStyle = '#1a1d24';
   g.fillRect(0, 0, w.cw, w.ch);
   if (w.kind === 'drawings') return w.mode === 'sheet' ? drawSheet(w, g) : drawSheetList(w, g);
+  if (w.kind === 'screen') return drawScreen(w, g);
   if (w.kind === 'takeoffs') return drawTakeoffs(w, g);
   if (w.kind === 'flags' && dataState.mode === 'real') return drawFlags(w, g);
   return drawSimpleList(w, g, w.kind === 'documents' ? DOCS : FLAGS);
@@ -970,6 +973,7 @@ function drawNav(w, g) {
     ['Take-offs', () => setSelKind('takeoffs'), sel && sel.kind === 'takeoffs'],
     ['Documents', () => setSelKind('documents'), sel && sel.kind === 'documents'],
     ['Flags', () => setSelKind('flags'), sel && sel.kind === 'flags'],
+    ['PC screen', () => openScreenWin(), sel && sel.kind === 'screen'],
     ['Follow', () => sel && toggleFollow(sel), sel && sel.follow],
     ['Close', () => sel && closeWin(sel)],
     ['Desk', () => preset('desk')],
@@ -2959,6 +2963,115 @@ function fitView() {
 window.addEventListener('resize', fitView);
 fitView();
 
+// ---------- PC screen window: the PC's screen streamed over WebRTC (signaling rides the relay) ----------
+const screenState = { video: null, tex: null, pc: null, live: false, w: 0, h: 0 };
+app.screen = screenState;
+
+function relaySend(obj) {
+  if (app.ws && app.ws.readyState === 1) app.ws.send(JSON.stringify(obj));
+}
+
+function ensureScreenVideo() {
+  if (screenState.video) return;
+  const v = document.createElement('video');
+  v.muted = true;
+  v.autoplay = true;
+  v.playsInline = true;
+  v.setAttribute('playsinline', '');
+  v.style.display = 'none';
+  document.body.appendChild(v);
+  v.addEventListener('resize', () => { screenState.w = v.videoWidth; screenState.h = v.videoHeight; markAll(); });
+  screenState.video = v;
+  screenState.tex = new THREE.VideoTexture(v);
+  screenState.tex.colorSpace = THREE.SRGBColorSpace;
+  screenState.tex.minFilter = THREE.LinearFilter;
+  screenState.tex.generateMipmaps = false;
+}
+
+function setScreenLive(on) {
+  if (screenState.live === on) return;
+  screenState.live = on;
+  markAll();
+  setStatus(on ? 'PC screen connected.' : 'PC screen stopped.');
+}
+
+function closeScreenPc() {
+  if (screenState.pc) { try { screenState.pc.close(); } catch (e) { /* already closed */ } screenState.pc = null; }
+  if (screenState.video) screenState.video.srcObject = null;
+  setScreenLive(false);
+}
+
+async function handleRtc(m) {
+  if (m.k === 'offer' && typeof m.sdp === 'string') {
+    ensureScreenVideo();
+    closeScreenPc();
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    screenState.pc = pc;
+    pc.ontrack = (e) => {
+      screenState.video.srcObject = e.streams[0] || new MediaStream([e.track]);
+      const p = screenState.video.play();
+      if (p && p.catch) p.catch(() => {});
+      setScreenLive(true);
+    };
+    pc.onconnectionstatechange = () => {
+      if (screenState.pc === pc && (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected')) setScreenLive(false);
+    };
+    try {
+      await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+      await pc.setLocalDescription(await pc.createAnswer());
+      await new Promise((res) => {
+        if (pc.iceGatheringState === 'complete') return res();
+        const t = setTimeout(res, 2500);
+        pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
+      });
+      relaySend({ t: 'rtc', k: 'answer', sdp: pc.localDescription.sdp });
+    } catch (e) {
+      setStatus('PC screen: could not connect.');
+    }
+  } else if (m.k === 'stop') {
+    closeScreenPc();
+  }
+}
+
+function openScreenWin() {
+  const ex = app.wins.find((x) => x.kind === 'screen');
+  if (ex) { select(ex); setStatus('The PC screen window is already open.'); return ex; }
+  return newWin('screen');
+}
+
+function drawScreen(w, g) {
+  drawTitle(w, g, 'PC screen');
+  g.fillStyle = '#0b0d11';
+  g.fillRect(0, TB, w.cw, w.ch - TB);
+  if (!screenState.live) {
+    txt(g, 'No PC screen yet', w.cw / 2, TB + 700, 90, '#e8ebf0', true, 'center');
+    txt(g, 'On the PC, open  https://localhost:8443/pad.html  and press', w.cw / 2, TB + 820, 52, '#9fd0ff', false, 'center');
+    txt(g, '"Share screen / window" (pick Excel or the whole screen).', w.cw / 2, TB + 890, 52, '#9fd0ff', false, 'center');
+    txt(g, app.pads > 0 ? 'The PC page is connected.' : 'The PC page is not connected yet.', w.cw / 2, TB + 1010, 44, app.pads > 0 ? '#7fe08a' : '#7d8596', false, 'center');
+  }
+}
+
+function updateScreenWin(w) {
+  const show = w.kind === 'screen' && screenState.live && screenState.tex;
+  if (!w.vid) {
+    if (!show) return;
+    w.vid = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: screenState.tex, toneMapped: false }));
+    w.vid.position.z = 0.0015;
+    w.group.add(w.vid);
+  }
+  w.vid.visible = !!show;
+  if (!show) return;
+  // fit the stream inside the area under the title bar, keeping its shape
+  const areaH = ((w.ch - TB) / w.ch) * w.height;
+  const areaC = w.height / 2 - ((TB + (w.ch - TB) / 2) / w.ch) * w.height;
+  const aspect = screenState.w && screenState.h ? screenState.w / screenState.h : 16 / 9;
+  let sw = w.width;
+  let sh = sw / aspect;
+  if (sh > areaH) { sh = areaH; sw = sh * aspect; }
+  w.vid.scale.set(sw, sh, 1);
+  w.vid.position.y = areaC;
+}
+
 // ---------- input relay: the PC's mouse and keyboard, via /pad.html ----------
 function relayMsg(m) {
   if (!m || typeof m !== 'object') return;
@@ -2968,6 +3081,8 @@ function relayMsg(m) {
       app.pads = n;
       setStatus(n ? 'PC mouse/keyboard connected.' : 'PC mouse/keyboard disconnected.');
     }
+  } else if (m.t === 'rtc') {
+    handleRtc(m);
   } else if (m.t === 'move' && Number.isFinite(m.dx) && Number.isFinite(m.dy)) {
     onMouseDelta(m.dx, m.dy);
   } else if (m.t === 'mods') {
@@ -2988,10 +3103,11 @@ function relayMsg(m) {
 function connectRelay() {
   let ws;
   try { ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/relay?role=headset`); } catch (e) { return; }
-  ws.onopen = () => { app.relayOpen = true; };
+  ws.onopen = () => { app.relayOpen = true; app.ws = ws; relaySend({ t: 'rtc', k: 'hello' }); };
   ws.onmessage = (e) => { try { relayMsg(JSON.parse(e.data)); } catch (err) { /* ignore bad message */ } };
   ws.onclose = () => {
     app.relayOpen = false;
+    app.ws = null;
     if (app.pads) { app.pads = 0; app.nav.dirty = true; }
     setTimeout(connectRelay, 3000);
   };
@@ -3144,6 +3260,7 @@ renderer.setAnimationLoop((time) => {
       if (w.ctrlMode !== m) { w.ctrlMode = m; w.dirty = true; }
     }
     updatePane(w, time);
+    if (w.kind === 'screen' || w.vid) updateScreenWin(w);
     if (w.dirty) { w.dirty = false; drawWin(w); w.tex.needsUpdate = true; }
     const active = w.id === app.activeSheetWinId && w.kind === 'drawings';
     w.frame.material.color.setHex(w === app.cursor.win && app.cursor.paneMode ? 0x43a047 : w === app.cursor.win && app.mods.alt && w.kind === 'drawings' ? 0xff9800 : w === app.selected ? 0x2f8fff : active ? 0xf0a030 : w.kind === 'nav' || w.kind === 'puck' ? 0x3a4050 : 0x2b303b);

@@ -259,9 +259,22 @@ const server = useTls
 // ---- input relay: PC companion page (role=pad) -> headset page (role=headset) ----
 // Anyone on the network who opens /pad.html can drive the headset. Fine for a
 // prototype on a home network; do not leave it running on a shared one.
-const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 65536 });
 const pads = new Set();
 const headsets = new Set();
+
+function lanIp() {
+  for (const addrs of Object.values(os.networkInterfaces())) {
+    for (const a of addrs || []) if (a.family === 'IPv4' && !a.internal) return a.address;
+  }
+  return '127.0.0.1';
+}
+
+// The address a peer can be reached at: loopback means "this PC", so use its LAN address.
+function realIp(addr) {
+  const ip = String(addr || '').replace(/^::ffff:/, '');
+  return ip === '::1' || ip === '127.0.0.1' || !ip ? lanIp() : ip;
+}
 
 function sendJson(ws, obj) {
   if (ws.readyState === 1) ws.send(JSON.stringify(obj));
@@ -278,9 +291,15 @@ server.on('upgrade', (req, socket, head) => {
   const role = u.searchParams.get('role') === 'pad' ? 'pad' : 'headset';
   wss.handleUpgrade(req, socket, head, (ws) => {
     (role === 'pad' ? pads : headsets).add(ws);
+    const peerIp = realIp(req.socket.remoteAddress);
     ws.on('message', (data) => {
-      if (role !== 'pad') return;
-      for (const h of headsets) if (h.readyState === 1) h.send(data.toString());
+      let text = data.toString();
+      // WebRTC hides LAN addresses behind random ".local" names that the Quest may not be
+      // able to resolve; swap them for the sender's real address.
+      if (text.includes('.local')) text = text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local/g, peerIp);
+      if (role === 'pad') { for (const h of headsets) if (h.readyState === 1) h.send(text); return; }
+      // the headset may only answer the PC page's screen sharing (rtc messages), nothing else
+      if (text.startsWith('{"t":"rtc"')) for (const p of pads) if (p.readyState === 1) p.send(text);
     });
     ws.on('close', () => { (role === 'pad' ? pads : headsets).delete(ws); announce(); });
     ws.on('error', () => {});
