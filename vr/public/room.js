@@ -59,7 +59,7 @@ const app = {
   relayOpen: false,
   pads: 0, // PC companion pages connected to the relay
   navOff: new THREE.Vector3(),
-  tk: { omit: null, extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
+  tk: { assemblies: [], assembly: null, omit: null, extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
   mods: { shift: false, ctrl: false, alt: false },
   pan: null, // { win, ax, ay, src } a drawing being dragged
   cursor: { win: null, u: 0.5, v: 0.5, src: 'mouse' },
@@ -439,7 +439,10 @@ function drawBar(w, g, d) {
     put(r1, 'Remove', 170, () => askRemove(cur, d));
     put(r1, 'Delete', 170, () => askDelete(cur));
   } else {
-    txt(g, 'Press play on a take-off in the Take-offs window, or click a shape on the drawing to select it.', x, r1 + 56, 34, '#9aa3b5');
+    if (tk.assembly) {
+      txt(g, `ASSEMBLY: ${tk.assembly.name.slice(0, 24)}  -  click two opposite corners of the box`, x, r1 + 56, 34, '#ffb74d', true);
+      put(r1, 'Stop', 140, stopAssembly, { active: true });
+    } else txt(g, 'Press play on a take-off in the Take-offs window, or click a shape on the drawing to select it.', x, r1 + 56, 34, '#9aa3b5');
   }
 
   x = 24;
@@ -559,6 +562,8 @@ function drawTakeoffs(w, g) {
   if (w.tmode === 'new') return drawItemForm(w, g);
   if (w.tmode === 'folder') return drawFolderForm(w, g);
   if (w.tmode === 'omit') return drawOmit(w, g);
+  if (w.tmode === 'assemblies') return drawAssemblies(w, g);
+  if (w.tmode === 'asmform') return drawAsmForm(w, g);
   if (w.tmode === 'templates' || w.tmode === 'existing') return drawPicker(w, g);
   const a = activeWin();
   const s = a ? SHEETS[a.sheetIdx] : null;
@@ -581,8 +586,10 @@ function drawTakeoffs(w, g) {
     toolIcon(g, t, x + tw / 2, TB + 154, '#fff');
     txt(g, t[0].toUpperCase() + t.slice(1), x + tw / 2, TB + 206, 28, '#dfe6f5', false, 'center');
   });
-  btn(w, g, 24, TB + 236, (w.cw - 62) / 2, 80, 'From Template...', () => { w.tmode = 'templates'; w.scroll = 0; loadTemplates(w); }, { size: 34 });
-  btn(w, g, 38 + (w.cw - 62) / 2, TB + 236, (w.cw - 62) / 2, 80, 'From Existing...', () => { w.tmode = 'existing'; w.scroll = 0; w.dirty = true; }, { size: 34 });
+  const b3 = (w.cw - 48 - 24) / 3;
+  btn(w, g, 24, TB + 236, b3, 80, 'Template...', () => { w.tmode = 'templates'; w.scroll = 0; loadTemplates(w); }, { size: 30 });
+  btn(w, g, 36 + b3, TB + 236, b3, 80, 'Existing...', () => { w.tmode = 'existing'; w.scroll = 0; w.dirty = true; }, { size: 30 });
+  btn(w, g, 48 + 2 * b3, TB + 236, b3, 80, 'Assemblies...', () => { w.tmode = 'assemblies'; w.scroll = 0; w.dirty = true; }, { size: 30, active: !!tk.assembly });
   field(w, g, 'search', 24, TB + 332, w.cw - 48, 76, 'Search take-offs...', 38);
 
   const onSheet = itemsOnSheet(d);
@@ -777,6 +784,143 @@ function drawOmit(w, g) {
   btn(w, g, 290, by, 300, 92, 'Turn off', () => { tk.omit = null; w.tmode = 'list'; w.dirty = true; markAll(); }, { size: 38 });
   btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
   btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
+}
+
+// ---------- assemblies: one box places the area + four edges on linked items ----------
+const ASM_SLOTS = [['area', 'Area', 'area'], ['top', 'Top edge', 'linear'], ['bottom', 'Bottom edge', 'linear'], ['left', 'Left edge', 'linear'], ['right', 'Right edge', 'linear']];
+function armAssembly(a) {
+  const tk = app.tk;
+  if (tk.armedId) stopTakeoff();
+  tk.assembly = a;
+  tk.boxTool = 'assembly';
+  tk.boxStart = null;
+  tk.sel = null; tk.extra.clear();
+  setStatus(`Assembly ${a.name}: click one corner, then the opposite corner. Esc or Stop ends it.`);
+  markAll();
+  markOverlays();
+}
+function stopAssembly() {
+  const tk = app.tk;
+  tk.assembly = null;
+  if (tk.boxTool === 'assembly') tk.boxTool = null;
+  tk.boxStart = null;
+  setStatus('Stopped.');
+  markAll();
+  markOverlays();
+}
+async function placeAssembly(d, a, L, R, T, B) {
+  if (R - L < 20 || B - T < 20) { setStatus('Too small, dropped.'); return; }
+  const ctx = ctxFor(d);
+  const corners = [{ x: L, y: T }, { x: R, y: T }, { x: R, y: B }, { x: L, y: B }];
+  const seg = { top: [{ x: L, y: T }, { x: R, y: T }], bottom: [{ x: L, y: B }, { x: R, y: B }], left: [{ x: L, y: T }, { x: L, y: B }], right: [{ x: R, y: T }, { x: R, y: B }] };
+  const ids = [];
+  let n = 0;
+  for (const [key] of ASM_SLOTS) {
+    const item = app.tk.byId.get(a[`${key}_item_id`]);
+    if (!item) continue;
+    const pts = key === 'area' ? corners : seg[key];
+    const qty = key === 'area' ? TK.netAreaFeet(ctx, pts, []) : TK.polylineLengthFeet(ctx, pts);
+    const per = key === 'area' ? TK.polygonPerimeterFeet(ctx, pts) : null;
+    const inst = await postInstance(d, item, { points: pts }, qty, per, true);
+    if (inst) { ids.push(inst.id); pinSet(d).add(item.id); }
+    n++;
+  }
+  if (!n) { setStatus('That assembly has no items linked. Edit it in Take-offs > Assemblies.'); return; }
+  if (ids.length) pushUndo(placedEntry(d, ids));
+  loadItems().catch(() => {});
+  setStatus(`Placed ${ids.length} take-off${ids.length === 1 ? '' : 's'} from ${a.name} (Ctrl+Z undoes them together).`);
+  markAll();
+  markOverlays();
+}
+function openAsmForm(w, a) {
+  w.tmode = 'asmform';
+  w.aId = a ? a.id : null;
+  w.aName = a ? a.name : '';
+  w.aLinks = {};
+  for (const [k] of ASM_SLOTS) w.aLinks[k] = a ? a[`${k}_item_id`] || null : null;
+  w.aConfirm = false;
+  w.dirty = true;
+  select(w);
+}
+function cycleSlot(w, key, type) {
+  const ids = [null, ...app.tk.items.filter((i) => i.type === type).map((i) => i.id)];
+  w.aLinks[key] = ids[(ids.indexOf(w.aLinks[key] ?? null) + 1) % ids.length];
+  w.dirty = true;
+}
+async function saveAsm(w) {
+  const name = (w.aName || '').trim();
+  if (!name) { setStatus('Type a name first.'); return; }
+  const links = {};
+  for (const [k] of ASM_SLOTS) links[`${k}_item_id`] = w.aLinks[k] || null;
+  try {
+    let id = w.aId;
+    if (!id) id = (await hgApi('POST', `/projects/${tkPid()}/take-off-assemblies`, { name })).assembly.id;
+    await hgApi('PATCH', `/projects/${tkPid()}/take-off-assemblies/${id}`, { name, ...links });
+    await loadItems();
+    const a = app.tk.assemblies.find((x) => x.id === id);
+    if (app.tk.assembly && a && app.tk.assembly.id === id) app.tk.assembly = a;
+    w.tmode = 'assemblies';
+    setStatus(`Assembly ${name} saved.`);
+  } catch (err) { setStatus(`Could not save the assembly: ${err.message}`); }
+  markAll();
+}
+async function deleteAsm(w) {
+  try {
+    await hgApi('DELETE', `/projects/${tkPid()}/take-off-assemblies/${w.aId}`);
+    if (app.tk.assembly && app.tk.assembly.id === w.aId) stopAssembly();
+    await loadItems();
+    w.tmode = 'assemblies';
+    setStatus('Assembly deleted (its items and shapes are untouched).');
+  } catch (err) { setStatus(`Could not delete: ${err.message}`); }
+  markAll();
+}
+function drawAssemblies(w, g) {
+  const tk = app.tk;
+  txt(g, 'Assemblies', 40, TB + 70, 50, '#fff', true);
+  txt(g, 'One box places the area and its four edges on their linked items.', 40, TB + 118, 28, '#9aa3b5');
+  const list = tk.assemblies || [];
+  const y0 = TB + 150, rowH = 112;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, list.length - room)));
+  if (!list.length) txt(g, 'No assemblies yet. Make one with New assembly.', 40, y0 + 60, 34, '#9aa3b5');
+  list.slice(w.scroll, w.scroll + room).forEach((a, i) => {
+    const y = y0 + i * rowH;
+    const on = tk.assembly && tk.assembly.id === a.id;
+    btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => (on ? stopAssembly() : armAssembly(a)));
+    if (on) { g.strokeStyle = '#43a047'; g.lineWidth = 6; rrect(g, 24, y, w.cw - 48, rowH - 10, 18); g.stroke(); }
+    txt(g, a.name.slice(0, 24), 48, y + 46, 38, '#fff');
+    const linked = ASM_SLOTS.filter(([k]) => a[`${k}_item_id`]).map(([k]) => k).join(', ');
+    txt(g, (linked || 'no items linked').slice(0, 40), 48, y + 88, 28, '#9fd0ff');
+    iconBtn(w, g, w.cw - 24 - 94, y + 8, 84, 'edit', () => openAsmForm(w, a), false);
+    iconBtn(w, g, w.cw - 24 - 190, y + 8, 84, on ? 'stop' : 'play', () => (on ? stopAssembly() : armAssembly(a)), on);
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 360, 92, 'New assembly', () => openAsmForm(w, null), { size: 36 });
+  btn(w, g, 400, by, 220, 92, 'Back', () => { w.tmode = 'list'; w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
+}
+function drawAsmForm(w, g) {
+  const T = TB + 14;
+  txt(g, w.aId ? 'Edit assembly' : 'New assembly', 40, T + 56, 52, '#fff', true);
+  txt(g, 'Name', 40, T + 108, 30, '#9aa3b5');
+  field(w, g, 'aName', 24, T + 120, w.cw - 48, 92, 'e.g. Window', 42);
+  txt(g, 'Linked items (click a slot to cycle). Edges take linear items; area takes an area item.', 40, T + 262, 26, '#9aa3b5');
+  ASM_SLOTS.forEach(([k, label, type], i) => {
+    const y = T + 280 + i * 100;
+    const it = w.aLinks[k] ? app.tk.byId.get(w.aLinks[k]) : null;
+    btn(w, g, 24, y, w.cw - 48, 88, '', () => cycleSlot(w, k, type));
+    txt(g, `${label}:`, 48, y + 56, 34, '#c9ced8');
+    if (it) { g.fillStyle = it.color; g.fillRect(250, y + 22, 26, 44); }
+    txt(g, it ? it.name.slice(0, 24) : `none (${type} item)`, it ? 290 : 250, y + 56, 34, it ? '#fff' : '#7d8596');
+  });
+  const by = w.ch - 120;
+  btn(w, g, 24, by, 300, 96, 'Save', () => saveAsm(w), { size: 40, active: !!(w.aName || '').trim() });
+  btn(w, g, 340, by, 260, 96, 'Cancel', () => { w.tmode = 'assemblies'; w.dirty = true; }, { size: 40 });
+  if (w.aId) {
+    if (!w.aConfirm) btn(w, g, 616, by, 260, 96, 'Delete', () => { w.aConfirm = true; w.dirty = true; }, { size: 40 });
+    else btn(w, g, 616, by, 300, 96, 'Really delete?', () => deleteAsm(w), { size: 36, active: true });
+  }
 }
 
 function drawFolderForm(w, g) {
@@ -1427,7 +1571,7 @@ function drawOverlay(w, d) {
       c.save();
       c.setLineDash([12, 8]);
       c.lineWidth = 4;
-      c.strokeStyle = tk.boxTool === 'pop' ? '#4fc3f7' : '#f97316';
+      c.strokeStyle = tk.boxTool === 'pop' ? '#4fc3f7' : tk.boxTool === 'assembly' ? '#43a047' : '#f97316';
       c.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
       c.restore();
     }
@@ -1616,6 +1760,7 @@ async function loadItems() {
   const { items } = await hgApi('GET', `/projects/${tkPid()}/take-off-items`);
   app.tk.items = items;
   app.tk.byId = new Map(items.map((i) => [i.id, i]));
+  try { app.tk.assemblies = (await hgApi('GET', `/projects/${tkPid()}/take-off-assemblies`)).assemblies || []; } catch { app.tk.assemblies = app.tk.assemblies || []; }
   try { app.tk.folders = (await hgApi('GET', `/projects/${tkPid()}/take-off-folders`)).folders || []; } catch { app.tk.folders = app.tk.folders || []; }
   markAll();
 }
@@ -1824,6 +1969,7 @@ function armRaw(id) {
   const tk = app.tk;
   commitIfValid();
   if (tk.armedId !== id) tk.omit = null;
+  if (tk.boxTool === 'assembly') { tk.boxTool = null; tk.assembly = null; tk.boxStart = null; }
   tk.armedId = id;
   tk.selItemId = null;
   tk.sel = null; app.tk.extra.clear();
@@ -2209,7 +2355,7 @@ function takeoffKey(e) {
   if (!e.ctrlKey && !e.altKey && !e.metaKey) {
     if (k === 'f') { setBoxTool('flag'); return true; }
     if (k === 'p' && !tk.armedId && app.cursor.win && app.cursor.win.kind === 'drawings' && app.cursor.paneMode) { setBoxTool('pop'); return true; }
-    if (k === 'Escape' && tk.boxTool) { tk.boxTool = null; tk.boxStart = null; setStatus('Stopped.'); markAll(); markOverlays(); return true; }
+    if (k === 'Escape' && tk.boxTool) { tk.boxTool = null; tk.boxStart = null; tk.assembly = null; setStatus('Stopped.'); markAll(); markOverlays(); return true; }
   }
   if (!tk.armedId) return false;
   const it = tk.byId.get(tk.armedId);
@@ -2237,6 +2383,7 @@ function setBoxTool(name) {
   if (tk.boxTool === name) name = null;
   if (name && tk.armedId) stopTakeoff();
   tk.boxTool = name;
+  tk.assembly = null;
   tk.boxStart = null;
   tk.sel = null; app.tk.extra.clear();
   setStatus(name === 'flag' ? 'Flag: click one corner, then the opposite corner (Esc cancels).' : name === 'pop' ? 'Pop out: click one corner, then the opposite corner of the part to float (Esc cancels).' : 'Stopped.');
@@ -2258,6 +2405,12 @@ function boxClick(w) {
   if (bw < 20 || bh < 20) { setStatus('Too small, dropped.'); markOverlays(); return; }
   const box = { x: Math.min(a.x, pt.x) / d.W, y: Math.min(a.y, pt.y) / d.H, w: bw / d.W, h: bh / d.H };
   const tool = tk.boxTool;
+  if (tool === 'assembly') {
+    tk.boxStart = null;
+    markOverlays();
+    placeAssembly(d, tk.assembly, Math.min(a.x, pt.x), Math.max(a.x, pt.x), Math.min(a.y, pt.y), Math.max(a.y, pt.y));
+    return;
+  }
   tk.boxTool = null;
   markAll();
   markOverlays();
@@ -2956,7 +3109,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 app.fn = {
-    openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+    armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 
