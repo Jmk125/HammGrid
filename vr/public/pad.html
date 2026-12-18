@@ -89,6 +89,7 @@ async function capture() {
 }
 area.addEventListener('click', async () => {
   if (locked()) return;
+  if (remoteOn) { last.textContent = 'Remote control is on, so the helper already has your mouse. Turn it off first (headset button, or Ctrl+Alt+K).'; return; }
   if (!stream) {
     await startShare();
     if (!stream) return;
@@ -130,7 +131,13 @@ function sendMods(e) {
   if (k !== lastMods) { lastMods = k; send({ t: 'mods', ...m }); }
 }
 
+let remoteOn = false; // the helper is carrying the mouse and keyboard itself
 function onPcc(m) {
+  if (m.k === 'remote') {
+    remoteOn = !!m.on;
+    if (remoteOn && locked()) { expectRelease = true; document.exitPointerLock(); }
+    last.textContent = remoteOn ? 'Remote control is on: the helper carries your mouse and keyboard. Turn it off in the headset, or press Ctrl+Alt+K.' : 'Remote control is off.';
+  }
   if (m.k === 'release' && locked()) { expectRelease = true; document.exitPointerLock(); } // the helper hands the mouse and keyboard to the PC
 }
 

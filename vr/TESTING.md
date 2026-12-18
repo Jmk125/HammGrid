@@ -207,3 +207,15 @@ A web page cannot move the Windows cursor, so this uses a small helper you start
 - [ ] While dragging a window by MOVE: wheel = nearer/farther, Shift + wheel = smaller/bigger (Up/Down arrows still resize).
 - [ ] Cursor over a drawing is a red dashed crosshair across the whole drawing on both axes (solid at the centre). Amber while the middle-button precision mode is held.
 - [ ] Pad page has a Quality menu (Sharp 1440p / Balanced 1080p / Light 720p, default Balanced). The stream prefers H.264 (hardware decode on the Quest). If head tracking gets glitchy while sharing, drop to Light and compare with the `Perf` readout.
+
+## 25. Remote control of the PC from the headset
+
+Needs the NEW pc-control.bat (close the old window and double-click it again). It prints a 6-digit pairing code.
+
+- [ ] In the headset, PC screen window: the strip under the title asks for the pairing code. Click the box, type the 6 digits on the PC keyboard, click `Pair`. A wrong code says so; 5 wrong codes lock it until you restart pc-control.bat.
+- [ ] Share the whole screen (not one window), then `Turn on remote control`. The pc-control window says REMOTE CONTROL ON and the PC's own cursor stops responding to the mouse: the helper now carries your mouse and keyboard to the headset.
+- [ ] With the headset cursor over the PC screen picture, the real Windows cursor follows, clicks, the wheel and typing work on the PC (try Excel). Move off the picture and the mouse works the room again (typing there goes to the room, not the PC). Held keys and buttons are released properly if you leave the picture.
+- [ ] Never applied to Windows: the Win keys, Alt+Tab, Alt+F4, Alt+Esc, Ctrl+Esc.
+- [ ] Stopping: the same button, Ctrl+Alt+P, or the emergency stop Ctrl+Alt+K (all return the PC's mouse and keyboard at once). It also stops by itself 3 seconds after the headset disappears, and if pc-control closes everything returns. Ctrl+Alt+Del always works.
+- [ ] While remote control is on the pad page is not needed for the mouse and keyboard (the helper does it); the pad page says so.
+- [ ] If the mouse does not move the room cursor at all in remote mode, press Ctrl+Alt+K and tell me: the raw mouse input may not be arriving (a fallback exists but is untested).

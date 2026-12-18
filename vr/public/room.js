@@ -4081,7 +4081,7 @@ window.addEventListener('resize', fitView);
 fitView();
 
 // ---------- PC screen window: the PC's screen streamed over WebRTC (signaling rides the relay) ----------
-const screenState = { video: null, tex: null, pc: null, live: false, w: 0, h: 0 };
+const screenState = { video: null, tex: null, pc: null, live: false, w: 0, h: 0, paired: false, remoteOn: false, code: '', heldKeys: new Set(), heldBtns: new Set(), pairMsg: '' };
 app.screen = screenState;
 
 function relaySend(obj) {
@@ -4156,6 +4156,42 @@ function openScreenWin() {
   return newWin('screen');
 }
 
+// ---- remote control of the PC (needs pc-control.js, the pairing code, and the whole screen shared) ----
+function pcIn(e) { relaySend({ t: 'pcc', k: 'in', code: screenState.code, ...e }); }
+
+// Where on the shared screen the cursor is (0..1 both ways), or null when it is not over the PC screen.
+function pcRemoteMap() {
+  if (!screenState.remoteOn || screenState.surface === 'window') return null;
+  const c = app.cursor, w = c.win;
+  if (!w || w.kind !== 'screen' || !w.vid || !w.vid.visible) return null;
+  const r = regionAt(w, c.u, c.v);
+  if (!r || r.key !== 'pcvid') return null;
+  const lx = (c.u - 0.5) * w.width - w.vid.position.x;
+  const ly = (c.v - 0.5) * w.height - w.vid.position.y;
+  const fx = lx / w.vid.scale.x + 0.5;
+  const fy = 0.5 - ly / w.vid.scale.y;
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+  return { x: fx, y: fy };
+}
+
+function pcRemoteSet(on) {
+  if (!app.pcc) { setStatus('Start pc-control.bat on the PC first.'); return; }
+  if (!screenState.paired) { setStatus('Type the pairing code from the pc-control window first.'); return; }
+  relaySend({ t: 'pcc', k: 'mode', m: on ? 'remote' : 'pc', code: screenState.code });
+}
+function pcPair(w) {
+  const code = String(w.pcCode || '').replace(/\D/g, '');
+  if (code.length !== 6) { setStatus('The pairing code is 6 digits (shown in the pc-control window).'); return; }
+  screenState.code = code;
+  relaySend({ t: 'pcc', k: 'pair', code });
+}
+function remoteReset() {
+  screenState.remoteOn = false;
+  screenState.heldKeys.clear();
+  screenState.heldBtns.clear();
+}
+setInterval(() => { if (screenState.remoteOn) relaySend({ t: 'pcc', k: 'hb', code: screenState.code }); }, 1000);
+
 // Clicking the PC screen hands the physical mouse and keyboard to the PC (needs pc-control.js running).
 function pcTake(w, u, v) {
   if (!app.pcc) { setStatus('Start pc-control.bat on the PC first, then click the PC screen again.'); return; }
@@ -4170,11 +4206,23 @@ function pcTake(w, u, v) {
 }
 
 function drawScreen(w, g) {
-  const mode = !app.pcc ? '' : screenState.padLocked === false ? '  |  mouse: PC (Ctrl+Alt+P = back to room)' : '  |  mouse: room (click the screen = PC)';
+  const mode = !app.pcc ? '' : screenState.remoteOn ? '  |  REMOTE CONTROL ON' : screenState.padLocked === false ? '  |  mouse: PC (Ctrl+Alt+P = back to room)' : '  |  mouse: room (click the screen = PC)';
   drawTitle(w, g, 'PC screen' + mode);
-  if (screenState.live) w.regions.push({ x: 0, y: TB, w: w.cw, h: w.ch - TB, key: 'pcvid', fn: (u, v) => pcTake(w, u, v) });
+  g.fillStyle = '#20242d';
+  g.fillRect(0, TB, w.cw, STRIP);
+  if (!app.pcc) txt(g, 'PC control: run pc-control.bat on the PC to let this window control it.', 30, TB + 64, 34, '#7d8596');
+  else if (!screenState.paired) {
+    txt(g, 'Pairing code from the pc-control window:', 30, TB + 64, 34, '#c9ced8');
+    field(w, g, 'pcCode', 1010, TB + 12, 400, STRIP - 24, '6 digits', 40);
+    btn(w, g, 1430, TB + 12, 220, STRIP - 24, 'Pair', () => pcPair(w), { size: 38 });
+    if (screenState.pairMsg) txt(g, screenState.pairMsg, 1680, TB + 64, 32, '#ff8a65');
+  } else {
+    btn(w, g, 24, TB + 12, 760, STRIP - 24, screenState.remoteOn ? 'Remote control ON (click to stop)' : 'Turn on remote control', () => pcRemoteSet(!screenState.remoteOn), { size: 36, active: screenState.remoteOn });
+    txt(g, screenState.remoteOn ? 'Cursor on the screen below = you are using the PC. Ctrl+Alt+K = emergency stop.' : 'Paired. Share the whole screen, then turn it on.', 810, TB + 64, 30, screenState.remoteOn ? '#7fe08a' : '#9aa3b5');
+  }
+  if (screenState.live) w.regions.push({ x: 0, y: TB + STRIP, w: w.cw, h: w.ch - TB - STRIP, key: 'pcvid', fn: (u, v) => pcTake(w, u, v) });
   g.fillStyle = '#0b0d11';
-  g.fillRect(0, TB, w.cw, w.ch - TB);
+  g.fillRect(0, TB + STRIP, w.cw, w.ch - TB - STRIP);
   if (!screenState.live) {
     if (screenState.padSharing) {
       txt(g, 'The PC is sharing, waiting for the video...', w.cw / 2, TB + 700, 70, '#e8ebf0', true, 'center');
@@ -4200,8 +4248,8 @@ function updateScreenWin(w) {
   w.vid.visible = !!show;
   if (!show) return;
   // fit the stream inside the area under the title bar, keeping its shape
-  const areaH = ((w.ch - TB) / w.ch) * w.height;
-  const areaC = w.height / 2 - ((TB + (w.ch - TB) / 2) / w.ch) * w.height;
+  const areaH = ((w.ch - TB - STRIP) / w.ch) * w.height;
+  const areaC = w.height / 2 - ((TB + STRIP + (w.ch - TB - STRIP) / 2) / w.ch) * w.height;
   const aspect = screenState.w && screenState.h ? screenState.w / screenState.h : 16 / 9;
   let sw = w.width;
   let sh = sw / aspect;
@@ -4224,22 +4272,37 @@ function relayMsg(m) {
   } else if (m.t === 'rtc') {
     handleRtc(m);
   } else if (m.t === 'pcc') {
-    if (m.k === 'lock') { screenState.padLocked = !!m.v; markAll(); }
+    if (m.k === 'paired') { screenState.paired = !!m.ok; screenState.pairMsg = m.ok ? '' : (m.locked ? 'Too many wrong codes: restart pc-control.bat.' : 'Wrong code.'); if (m.ok) setStatus('Paired with the PC helper.'); else setStatus(screenState.pairMsg); markAll(); }
+    else if (m.k === 'remote') {
+      if (!m.on) { if (screenState.remoteOn) setStatus('Remote control off: the PC has its mouse and keyboard back.'); remoteReset(); if (m.err) setStatus(m.err); }
+      else { screenState.remoteOn = true; setStatus('Remote control ON: put the cursor on the PC screen window to use the PC. Ctrl+Alt+K stops it.'); }
+      markAll();
+    }
+    else if (m.k === 'lock') { screenState.padLocked = !!m.v; markAll(); }
     else if (m.k === 'sharing') { screenState.padSharing = !!m.v; screenState.padState = String(m.state || ''); markAll(); }
     else if (m.k === 'surface') { screenState.surface = m.surface === 'window' ? 'window' : 'monitor'; markAll(); }
   } else if (m.t === 'move' && Number.isFinite(m.dx) && Number.isFinite(m.dy)) {
     onMouseDelta(m.dx, m.dy);
+    if (screenState.remoteOn) { const r = pcRemoteMap(); if (r) pcIn({ e: 'mv', x: r.x, y: r.y }); }
   } else if (m.t === 'mods') {
     app.mods = { shift: !!m.shift, ctrl: !!m.ctrl, alt: !!m.alt };
   } else if (m.t === 'down' && Number.isInteger(m.b)) {
+    if (screenState.remoteOn) { const r = pcRemoteMap(); if (r) { pcIn({ e: 'mv', x: r.x, y: r.y }); pcIn({ e: 'b', b: m.b, d: 1 }); screenState.heldBtns.add(m.b); return; } }
     app.cursor.src = 'mouse';
     click('mouse', null, m.b);
   } else if (m.t === 'up' && Number.isInteger(m.b)) {
+    if (screenState.heldBtns.has(m.b)) { pcIn({ e: 'b', b: m.b, d: 0 }); screenState.heldBtns.delete(m.b); return; }
     if (m.b === 1) app.precision = false;
     if (m.b === 0 && app.grab && app.grab.src !== 'ctrl') endGrab();
     endPan('mouse');
   } else if (m.t === 'wheel' && Number.isFinite(m.dy)) {
+    if (screenState.remoteOn && pcRemoteMap()) { pcIn({ e: 'w', d: -m.dy }); return; }
     wheelAction(m.dy);
+  } else if ((m.t === 'key' || m.t === 'mkey') && Number.isInteger(m.vk) && screenState.remoteOn && (m.down ? pcRemoteMap() : screenState.heldKeys.has(m.vk))) {
+    if (m.down) screenState.heldKeys.add(m.vk); else screenState.heldKeys.delete(m.vk);
+    pcIn({ e: 'k', vk: m.vk, sc: m.sc, ext: m.ext, d: m.down ? 1 : 0 });
+  } else if (m.t === 'mkey') {
+    // a modifier or an unnamed key while the cursor is not on the PC screen: nothing to do in the room
   } else if (m.t === 'key' && typeof m.key === 'string') {
     window.dispatchEvent(new KeyboardEvent(m.down ? 'keydown' : 'keyup', { key: m.key.slice(0, 20), shiftKey: !!m.shift, ctrlKey: !!m.ctrl, altKey: !!m.alt }));
   }
@@ -4253,6 +4316,7 @@ function connectRelay() {
   ws.onclose = () => {
     app.relayOpen = false;
     app.ws = null;
+    remoteReset();
     if (app.pads) { app.pads = 0; app.nav.dirty = true; }
     setTimeout(connectRelay, 3000);
   };
@@ -4371,7 +4435,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 app.fn = {
-    openDocument, closeDocView, docPage, setMarkupDoc, loadDocs, openLinkedDoc, startPin, savePin, peekPin, unpin, confirmPin, armMarkup, stopMarkup, markupClick, openLink, linkReturn, saveLink, deleteLink, hitLink, reloadLinks, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+    openScreenWin, pcRemoteMap, pcPair, pcRemoteSet, openDocument, closeDocView, docPage, setMarkupDoc, loadDocs, openLinkedDoc, startPin, savePin, peekPin, unpin, confirmPin, armMarkup, stopMarkup, markupClick, openLink, linkReturn, saveLink, deleteLink, hitLink, reloadLinks, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 

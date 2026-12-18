@@ -366,7 +366,9 @@ server.on('upgrade', (req, socket, head) => {
       if (text.includes('.local')) text = text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local/g, peerIp);
       const isPcc = text.startsWith('{"t":"pcc"');
       if (role === 'control') { // the helper talks to the PC page and the headset
-        if (isPcc) for (const x of [...pads, ...headsets]) if (x.readyState === 1) x.send(text);
+        if (isPcc) { for (const x of [...pads, ...headsets]) if (x.readyState === 1) x.send(text); }
+        // in remote-control mode the helper carries the PC's mouse and keyboard to the headset, like the pad page does
+        else if (/^\{"t":"(move|down|up|wheel|key|mkey|mods)"/.test(text)) { for (const x of headsets) if (x.readyState === 1) x.send(text); }
         return;
       }
       if (role === 'pad') {
