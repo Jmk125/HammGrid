@@ -262,6 +262,7 @@ const server = useTls
 const wss = new WebSocketServer({ noServer: true, maxPayload: 65536 });
 const pads = new Set();
 const headsets = new Set();
+const controls = new Set(); // pc-control.js helper(s): only ever from this PC (loopback)
 
 function lanIp() {
   for (const addrs of Object.values(os.networkInterfaces())) {
@@ -276,32 +277,55 @@ function realIp(addr) {
   return ip === '::1' || ip === '127.0.0.1' || !ip ? lanIp() : ip;
 }
 
+function isLoopback(addr) {
+  const ip = String(addr || '').replace(/^::ffff:/, '');
+  return ip === '::1' || ip === '127.0.0.1';
+}
+
 function sendJson(ws, obj) {
   if (ws.readyState === 1) ws.send(JSON.stringify(obj));
 }
 
 function announce() {
-  for (const p of pads) sendJson(p, { t: 'peers', headsets: headsets.size });
-  for (const h of headsets) sendJson(h, { t: 'peers', pads: pads.size });
+  for (const p of pads) sendJson(p, { t: 'peers', headsets: headsets.size, control: controls.size });
+  for (const h of headsets) sendJson(h, { t: 'peers', pads: pads.size, control: controls.size });
 }
 
 server.on('upgrade', (req, socket, head) => {
   const u = new URL(req.url, 'http://x');
   if (u.pathname !== '/relay') { socket.destroy(); return; }
-  const role = u.searchParams.get('role') === 'pad' ? 'pad' : 'headset';
+  const wanted = u.searchParams.get('role');
+  const role = wanted === 'pad' ? 'pad' : wanted === 'control' ? 'control' : 'headset';
+  // The PC-control helper can click and move the cursor on this PC, so it is only
+  // accepted from this machine itself, never from the network.
+  if (role === 'control' && !isLoopback(req.socket.remoteAddress)) { socket.destroy(); return; }
+  const group = role === 'pad' ? pads : role === 'control' ? controls : headsets;
   wss.handleUpgrade(req, socket, head, (ws) => {
-    (role === 'pad' ? pads : headsets).add(ws);
+    group.add(ws);
     const peerIp = realIp(req.socket.remoteAddress);
     ws.on('message', (data) => {
       let text = data.toString();
       // WebRTC hides LAN addresses behind random ".local" names that the Quest may not be
       // able to resolve; swap them for the sender's real address.
       if (text.includes('.local')) text = text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local/g, peerIp);
-      if (role === 'pad') { for (const h of headsets) if (h.readyState === 1) h.send(text); return; }
-      // the headset may only answer the PC page's screen sharing (rtc messages), nothing else
-      if (text.startsWith('{"t":"rtc"')) for (const p of pads) if (p.readyState === 1) p.send(text);
+      const isPcc = text.startsWith('{"t":"pcc"');
+      if (role === 'control') { // the helper talks to the PC page and the headset
+        if (isPcc) for (const x of [...pads, ...headsets]) if (x.readyState === 1) x.send(text);
+        return;
+      }
+      if (role === 'pad') {
+        for (const h of headsets) if (h.readyState === 1) h.send(text);
+        if (isPcc) for (const c of controls) if (c.readyState === 1) c.send(text);
+        return;
+      }
+      // the headset may only answer the PC page's screen sharing (rtc) or talk to the PC-control helper (pcc)
+      if (text.startsWith('{"t":"rtc"')) {
+        for (const p of pads) if (p.readyState === 1) p.send(text);
+      } else if (isPcc) {
+        for (const c of controls) if (c.readyState === 1) c.send(text);
+      }
     });
-    ws.on('close', () => { (role === 'pad' ? pads : headsets).delete(ws); announce(); });
+    ws.on('close', () => { group.delete(ws); announce(); });
     ws.on('error', () => {});
     announce();
   });

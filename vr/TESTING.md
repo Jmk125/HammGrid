@@ -141,13 +141,13 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] To type into Excel: press `Esc` on the pad page (releases the VR mouse), click into Excel and work normally. You see your real cursor in the window. To get the VR mouse back, click the pad page and then its box. Typing into the PC screen window from the headset is not possible (a web page cannot drive the OS).
 - [ ] Reload the headset page: the screen reappears by itself while the PC page is still sharing. `Stop sharing` (or ending the share from the browser bar) blanks the window.
 - [ ] If the window stays on "No PC screen yet" with sharing on, Windows Firewall is probably blocking the browser's UDP: allow the browser on Private networks.
-- [ ] Not built yet: controlling the PC from inside the headset, audio, clipboard sharing, assembly label editing and templates, editing scale zones, middle-mouse precision cursor, photos/other markup types.
+- [ ] Not built yet: audio, clipboard sharing, assembly label editing and templates, editing scale zones, middle-mouse precision cursor, photos/other markup types.
 
 ## 18. Precision cursor
 
 - [ ] Arm a take-off item (or a box tool), put the cursor in the drawing and HOLD the middle mouse button: the green crosshair turns red and the cursor moves at 20% speed, like HammGrid's hold-middle precision. Release and it speeds back up, staying where you left it. Left-click places a point while the cursor is slow.
 - [ ] With nothing armed, middle-drag still pans the drawing.
-- [ ] Not built yet: controlling the PC from inside the headset, audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
+- [ ] Not built yet: audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
 
 ## 19. Environment look
 
@@ -159,4 +159,15 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] Hold `M` with the cursor over a drawing: a round blue-ringed 3x lens appears at the cursor with a red crosshair, showing the drawing under it (sharp tile when you are zoomed in). Release `M` and it goes. Works with any tool or none. It does not show take-off shapes, same as HammGrid.
 - [ ] Combine with the precision cursor: hold `M` and the middle button together to place a point exactly.
 - [ ] The desktop gaze-warp toggle moved from `M` to `G` (M is the lens now). Do not press `G` in the headset unless you mean it.
-- [ ] Not built yet: controlling the PC from inside the headset, audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
+- [ ] Not built yet: audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
+
+## 21. PC control (flip the mouse and keyboard between the room and the PC)
+
+A web page cannot move the Windows cursor, so this uses a small helper you start yourself.
+
+- [ ] On the PC, double-click `vr\pc-control.bat` (a console window opens; closing it or Ctrl+C stops it). It prints `Connected to the VR server`. Keep the pad page and screen share going as before. The PC screen window's title then reads `mouse: room (click the screen = PC)`.
+- [ ] In the headset, click on the PC screen window where you want to work (say a cell in Excel). The mouse and keyboard go to the PC and the PC cursor lands where you clicked in the picture (when you shared the whole screen; sharing a single window only hands over the mouse). Click once more with the real mouse to focus the cell, then type as normal. The title reads `mouse: PC (Ctrl+Alt+P = back to room)`.
+- [ ] Press `Ctrl+Alt+P` on the keyboard: the pad page comes to the front and the mouse and keyboard steer the room again. Pressing it again flips to the PC (releasing the mouse where it was). Esc on the pad page also releases the mouse, as before.
+- [ ] Safety: the helper never clicks or types for you (its only keypress is F24, sent to the pad page), only accepts connections from this PC, and does nothing unless you started it.
+- [ ] If the pad page does not come forward on Ctrl+Alt+P, check its tab title still contains "PC mouse and keyboard" and the browser window is not minimized to the tray. If the cursor lands in the wrong place, you probably shared a second monitor; it assumes the main one.
+- [ ] Not built yet: audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types, flags on documents.

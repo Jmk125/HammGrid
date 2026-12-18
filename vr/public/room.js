@@ -107,6 +107,7 @@ const app = {
   passthrough: false,
   textFocus: null, // { win } the window whose search box is taking typing
   relayOpen: false,
+  pcc: 0, // pc-control.js helpers connected
   pads: 0, // PC companion pages connected to the relay
   navOff: new THREE.Vector3(),
   tk: { assemblies: [], assembly: null, omit: null, extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
@@ -3132,8 +3133,23 @@ function openScreenWin() {
   return newWin('screen');
 }
 
+// Clicking the PC screen hands the physical mouse and keyboard to the PC (needs pc-control.js running).
+function pcTake(w, u, v) {
+  if (!app.pcc) { setStatus('Start pc-control.bat on the PC first, then click the PC screen again.'); return; }
+  if (!w.vid || !w.vid.visible) return;
+  const lx = (u - 0.5) * w.width - w.vid.position.x;
+  const ly = (v - 0.5) * w.height - w.vid.position.y;
+  const fx = lx / w.vid.scale.x + 0.5;
+  const fy = 0.5 - ly / w.vid.scale.y;
+  const inside = fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1;
+  relaySend({ t: 'pcc', k: 'take', x: fx, y: fy, pos: inside && screenState.surface !== 'window' });
+  setStatus('Mouse and keyboard handed to the PC. Press Ctrl+Alt+P to bring them back to the room.');
+}
+
 function drawScreen(w, g) {
-  drawTitle(w, g, 'PC screen');
+  const mode = !app.pcc ? '' : screenState.padLocked === false ? '  |  mouse: PC (Ctrl+Alt+P = back to room)' : '  |  mouse: room (click the screen = PC)';
+  drawTitle(w, g, 'PC screen' + mode);
+  if (screenState.live) w.regions.push({ x: 0, y: TB, w: w.cw, h: w.ch - TB, key: 'pcvid', fn: (u, v) => pcTake(w, u, v) });
   g.fillStyle = '#0b0d11';
   g.fillRect(0, TB, w.cw, w.ch - TB);
   if (!screenState.live) {
@@ -3169,6 +3185,8 @@ function updateScreenWin(w) {
 function relayMsg(m) {
   if (!m || typeof m !== 'object') return;
   if (m.t === 'peers') {
+    const c = m.control || 0;
+    if (c !== app.pcc) { app.pcc = c; markAll(); }
     const n = m.pads || 0;
     if (n !== app.pads) {
       app.pads = n;
@@ -3176,6 +3194,9 @@ function relayMsg(m) {
     }
   } else if (m.t === 'rtc') {
     handleRtc(m);
+  } else if (m.t === 'pcc') {
+    if (m.k === 'lock') { screenState.padLocked = !!m.v; markAll(); }
+    else if (m.k === 'surface') { screenState.surface = m.surface === 'window' ? 'window' : 'monitor'; markAll(); }
   } else if (m.t === 'move' && Number.isFinite(m.dx) && Number.isFinite(m.dy)) {
     onMouseDelta(m.dx, m.dy);
   } else if (m.t === 'mods') {

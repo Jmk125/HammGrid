@@ -52,6 +52,7 @@ const connText = document.getElementById('connText');
 const last = document.getElementById('last');
 let ws = null;
 let headsets = 0;
+let controls = 0; // pc-control.js helpers running on this PC
 
 function setConn() {
   const open = ws && ws.readyState === 1;
@@ -67,8 +68,9 @@ function connect() {
   ws.onmessage = (e) => {
     try {
       const m = JSON.parse(e.data);
-      if (m.t === 'peers') { headsets = m.headsets || 0; setConn(); }
+      if (m.t === 'peers') { headsets = m.headsets || 0; controls = m.control || 0; setConn(); }
       else if (m.t === 'rtc') onRtc(m);
+      else if (m.t === 'pcc') onPcc(m);
     } catch (err) { /* ignore */ }
   };
 }
@@ -81,6 +83,7 @@ function send(obj) {
 const locked = () => document.pointerLockElement === area;
 area.addEventListener('click', () => { if (!locked()) area.requestPointerLock(); });
 document.addEventListener('pointerlockchange', () => {
+  send({ t: 'pcc', k: 'lock', v: locked() }); // the headset and the helper show / use which side has the mouse
   area.classList.toggle('on', locked());
   title.textContent = locked() ? 'Mouse captured. Esc to release.' : "Click here to send this PC's mouse to the headset";
 });
@@ -109,7 +112,16 @@ function sendMods(e) {
   if (k !== lastMods) { lastMods = k; send({ t: 'mods', ...m }); }
 }
 
+function onPcc(m) {
+  if (m.k === 'release' && locked()) document.exitPointerLock(); // the helper hands the mouse and keyboard to the PC
+}
+
 function keyMsg(e, down) {
+  if (e.key === 'F24') { // the helper presses this to take the mouse back for the headset
+    if (down && controls > 0 && !locked()) area.requestPointerLock();
+    e.preventDefault();
+    return;
+  }
   sendMods(e); // Shift, Ctrl and Alt state is what the headset needs for snapping and window-vs-drawing control
   if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt') { if (e.key === 'Alt') e.preventDefault(); return; }
   const undoKey = e.ctrlKey && !e.altKey && !e.metaKey && (e.key === 'z' || e.key === 'Z');
@@ -164,6 +176,8 @@ async function makeOffer() {
     const t = setTimeout(res, 2500);
     pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
   });
+  const st = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
+  send({ t: 'pcc', k: 'surface', surface: st.displaySurface || 'monitor' });
   send({ t: 'rtc', k: 'offer', sdp: pc.localDescription.sdp });
 }
 
