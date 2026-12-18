@@ -38,6 +38,7 @@
   </div>
   <div id="share">
     <button id="shareBtn">Share screen / window to the headset</button>
+    <label style="margin-left:12px;font-size:13px">Quality <select id="quality"><option value="sharp">Sharp (1440p, heavy)</option><option value="balanced">Balanced (1080p)</option><option value="light">Light (720p, smoothest)</option></select></label>
     <p id="shareNote">Pick the whole screen or just one window (Excel, say). It shows up in the headset as a "PC screen" window.
        To use Excel with the real mouse and keyboard, press <kbd>F8</kbd> here and click into Excel. To return to the headset mouse, click back on this page and then in the box above.</p>
   </div>
@@ -172,6 +173,23 @@ function demoStream() { // ?demo: an animated canvas, for testing without pickin
   return c.captureStream(30);
 }
 
+// Quality: the Quest has to decode this stream and draw it every frame; a lighter stream keeps head tracking smooth.
+const QUALITY = { sharp: { w: 2560, h: 1440, fps: 30, br: 8e6 }, balanced: { w: 1920, h: 1080, fps: 20, br: 4e6 }, light: { w: 1280, h: 720, fps: 15, br: 2e6 } };
+const qualSel = document.getElementById('quality');
+qualSel.value = localStorage.getItem('vrShareQuality') || 'balanced';
+const quality = () => QUALITY[qualSel.value] || QUALITY.balanced;
+qualSel.addEventListener('change', async () => {
+  localStorage.setItem('vrShareQuality', qualSel.value);
+  if (!stream) return;
+  const q = quality();
+  try { await stream.getVideoTracks()[0].applyConstraints({ width: { max: q.w }, height: { max: q.h }, frameRate: { max: q.fps } }); } catch (e) { /* keep going */ }
+  try {
+    const sender = pc && pc.getSenders()[0];
+    if (sender) { const p = sender.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}]; p.encodings[0].maxBitrate = q.br; await sender.setParameters(p); }
+  } catch (e) { /* keep going */ }
+  last.textContent = `quality: ${qualSel.value}`;
+});
+
 let offerTries = 0;
 function reportShare(state) { send({ t: 'pcc', k: 'sharing', v: !!stream, state }); }
 async function makeOffer() {
@@ -186,11 +204,20 @@ async function makeOffer() {
     try {
       const p = sender.getParameters();
       if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-      p.encodings[0].maxBitrate = 12000000;
+      p.encodings[0].maxBitrate = quality().br;
       p.degradationPreference = 'maintain-resolution';
       await sender.setParameters(p);
     } catch (e) { /* the browser may refuse; defaults are fine */ }
   }
+  try { // H.264 first: the Quest decodes it in hardware (VP8/VP9 would use its CPU)
+    const tr = pc.getTransceivers()[0];
+    const caps = RTCRtpSender.getCapabilities('video');
+    if (tr && caps && tr.setCodecPreferences) {
+      const h = caps.codecs.filter((c) => c.mimeType === 'video/H264');
+      const rest = caps.codecs.filter((c) => c.mimeType !== 'video/H264');
+      if (h.length) tr.setCodecPreferences([...h, ...rest]);
+    }
+  } catch (e) { /* defaults */ }
   await pc.setLocalDescription(await pc.createOffer());
   await new Promise((res) => {
     if (pc.iceGatheringState === 'complete') return res();
@@ -227,7 +254,7 @@ async function startShare() {
   try {
     stream = new URLSearchParams(location.search).has('demo')
       ? demoStream()
-      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, cursor: 'always', displaySurface: 'monitor', width: { max: 2560 }, height: { max: 1440 } }, audio: false, monitorTypeSurfaces: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' });
+      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: quality().fps }, cursor: 'always', displaySurface: 'monitor', width: { max: quality().w }, height: { max: quality().h } }, audio: false, monitorTypeSurfaces: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' });
   } catch (e) { last.textContent = 'Screen share cancelled.'; return; }
   stream.getVideoTracks()[0].addEventListener('ended', stopShare);
   shareBtn.textContent = 'Stop sharing';

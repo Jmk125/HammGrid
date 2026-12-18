@@ -204,3 +204,6 @@ A web page cannot move the Windows cursor, so this uses a small helper you start
 - [ ] Zoomed-in sharp tiles are now mipmapped, so they stay smooth in the headset instead of turning aliased after a second.
 - [ ] Moving a window with the PC mouse: hold the left button on the MOVE bar and move the mouse; the window swings around you (right = right, up = up). The wheel moves it in/out, Up/Down arrows resize. (Controllers and desktop mouse still move it by pointing.)
 - [ ] PC screen window now says whether the PC is sharing but the video hasn't arrived (with the connection state) and has a `Reconnect` button. The pad page re-offers by itself every 8 s until connected, and the share is capped at 2560x1440 so the Quest can decode it.
+- [ ] While dragging a window by MOVE: wheel = nearer/farther, Shift + wheel = smaller/bigger (Up/Down arrows still resize).
+- [ ] Cursor over a drawing is a red dashed crosshair across the whole drawing on both axes (solid at the centre). Amber while the middle-button precision mode is held.
+- [ ] Pad page has a Quality menu (Sharp 1440p / Balanced 1080p / Light 720p, default Balanced). The stream prefers H.264 (hardware decode on the Quest). If head tracking gets glitchy while sharing, drop to Light and compare with the `Perf` readout.

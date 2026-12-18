@@ -1532,6 +1532,22 @@ void main() {
   else { gl_FragColor = texture2D(uMap, t); }
   #include <colorspace_fragment>
 }`;
+// HammGrid-style crosshair: dashed red lines across the whole drawing on both axes, solid at the centre.
+const CROSS_FRAG = `
+uniform vec2 uCur; uniform vec2 uPx; uniform vec3 uColor; varying vec2 vUv;
+void main() {
+  vec2 d = (vUv - uCur) * uPx;
+  float t = 2.5;
+  float h = 1.0 - smoothstep(t - 1.0, t + 1.0, abs(d.y));
+  float v = 1.0 - smoothstep(t - 1.0, t + 1.0, abs(d.x));
+  float dashH = step(mod(d.x, 44.0), 26.0);
+  float dashV = step(mod(d.y, 44.0), 26.0);
+  float a = max(h * dashH, v * dashV);
+  float c = max(h * step(abs(d.x), 14.0), v * step(abs(d.y), 14.0));
+  a = max(a, c);
+  if (a < 0.05) discard;
+  gl_FragColor = vec4(uColor, a);
+}`;
 const OVER_W = 1536;
 const OVER_H = 1024;
 const baseTex = new Map();
@@ -1550,7 +1566,15 @@ function ensurePane(w) {
   w.overTex.colorSpace = THREE.SRGBColorSpace;
   w.over = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: w.overTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
   w.over.position.z = 0.008;
-  w.group.add(w.pane, w.over);
+  w.cross = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    uniforms: { uCur: { value: new THREE.Vector2(0.5, 0.5) }, uPx: { value: new THREE.Vector2(w.cw, PANE_H) }, uColor: { value: new THREE.Color(0xff2d2d) } },
+    vertexShader: PANE_VERT,
+    fragmentShader: CROSS_FRAG,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12,
+  }));
+  w.cross.position.z = 0.012;
+  w.cross.visible = false;
+  w.group.add(w.pane, w.over, w.cross);
   layoutPane(w);
 }
 
@@ -1558,7 +1582,7 @@ function layoutPane(w) {
   if (!w.pane) return;
   const h = w.height;
   const yc = h / 2 - ((PANE_Y + PANE_H / 2) / w.ch) * h;
-  for (const m of [w.pane, w.over]) {
+  for (const m of [w.pane, w.over, w.cross]) {
     m.scale.set(w.width, (h * PANE_H) / w.ch, 1);
     m.position.y = yc;
   }
@@ -3938,11 +3962,20 @@ function updateCursorMesh() {
   const dist = p.distanceTo(camera.getWorldPosition(tmpV2));
   cursorMesh.scale.setScalar(Math.max(0.008, 0.012 * dist));
   const pane = !!c.paneMode;
-  cross.visible = pane;
-  for (const m of cross.children) m.material.color.setHex(app.precision ? 0xff2244 : 0x66ff88);
+  cross.visible = false;
+  for (const w of app.wins) {
+    if (!w.cross) continue;
+    const on = pane && c.win === w && w.pane && w.pane.visible;
+    w.cross.visible = !!on;
+    if (on) {
+      w.cross.material.uniforms.uCur.value.set(c.u, 1 - ((1 - c.v) * w.ch - PANE_Y) / PANE_H);
+      w.cross.material.uniforms.uPx.value.set(w.cw, PANE_H);
+      w.cross.material.uniforms.uColor.value.setHex(app.precision ? 0xffb000 : 0xff2d2d);
+    }
+  }
   cursorMesh.children[0].visible = !pane;
   cursorMesh.children[1].visible = !pane;
-  cursorMesh.visible = true;
+  cursorMesh.visible = !pane;
 }
 
 // ---------- input: mouse, keyboard ----------
@@ -3987,16 +4020,19 @@ window.addEventListener('pointermove', (e) => {
   if (isGaze()) onMouseDelta(e.movementX, e.movementY);
   else app.cursor.src = 'mouse';
 });
-function wheelAction(deltaY) {
+function wheelAction(deltaY, shift = app.mods.shift) {
   const k = deltaY > 0 ? 1 : -1;
   const w = app.cursor.win;
   const r = w ? regionAt(w, app.cursor.u, app.cursor.v) : null;
-  if (app.grab) app.grab.dist = THREE.MathUtils.clamp(app.grab.dist * (k > 0 ? 1.06 : 0.94), 0.4, 10);
+  if (app.grab) { // moving a window: wheel = nearer / farther, Shift + wheel = smaller / bigger
+    if (shift) resizeWin(app.grab.win, k > 0 ? 0.96 : 1.04);
+    else app.grab.dist = THREE.MathUtils.clamp(app.grab.dist * (k > 0 ? 1.06 : 0.94), 0.4, 10);
+  }
   else if (w && r && r.pane && !app.mods.alt) zoomAt(w, k > 0 ? 1 / 1.15 : 1.15); // over the drawing: zoom the drawing
   else if (w && w.kind === 'takeoffs' && !app.mods.alt) { w.scroll += k > 0 ? 2 : -2; w.dirty = true; }
   else if (w && w !== app.nav && w !== app.puck) resizeWin(w, k > 0 ? 0.95 : 1.05); // title bar, frame or Alt: resize the window
 }
-window.addEventListener('wheel', (e) => wheelAction(e.deltaY), { passive: true });
+window.addEventListener('wheel', (e) => wheelAction(e.deltaY, e.shiftKey), { passive: true });
 
 // Typing into a focused text box. Returns true if the key was used up by it.
 function typeKey(e) {
