@@ -37,6 +37,28 @@ Browsers only allow VR on a secure connection: https, or `http://localhost`. Opt
 
 Do not commit `.pem` files (the repo's `.gitignore` already skips them).
 
+## PC mouse and keyboard (input relay)
+
+The Quest browser does not pass a mouse or keyboard through during an immersive
+session, so the PC sends its own. Open `https://localhost:8443/pad.html` on the PC
+and keep it in front: mouse, clicks, wheel and keys go through the server to the
+headset page. Needs the `ws` package (`npm install`). Anyone on your network who
+opens that page can drive the headset, so only run it on a network you trust.
+
+## Linking real HammGrid sheets
+
+HammGrid must be running (`https://localhost:3010`). Once, from this folder:
+
+```
+node setup-hammgrid.js
+```
+
+It asks for the HammGrid address, username and password (hidden) and saves them to
+`hammgrid.local.json` (gitignored). Restart the VR server. The room then shows the
+first project's real sheets, with thumbnails in the Drawings list and the real
+preview image when you open one. Without that file it shows the sample data.
+Take-offs are still sample-only (not connected yet).
+
 ## Pages
 
 - `/` step 1: one sheet with a text-size test chart

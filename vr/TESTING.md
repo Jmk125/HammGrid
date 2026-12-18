@@ -62,3 +62,53 @@ console errors. **Nothing below has been tried in a headset.**
 - [ ] Does it run smoothly with the Wall layout (4 sheets, 2 take-off panes)? Any stutter?
 - [ ] After 20 to 30 minutes, any eye strain, neck strain or nausea?
 - [ ] What did you wish you could do that you couldn't?
+
+## 8. Added after the first headset try
+
+- [ ] Nav bar: grab the thin strip under its buttons (trigger), move it, let go. Does it stay there relative to you? Stick up/down and left/right while holding change distance and size. `Reset bar` puts it back.
+- [ ] Passthrough button (nav bar, or P): does it show your room? Press again to go back.
+- [ ] Take-offs: click an item in the Take-offs window, then trigger on the drawing. Count items (EA) are one click each; lines (LF) and areas (SF) are points, then `Finish` in the drawing's top strip. Are the points easy to place accurately? Do the green measured totals update in the Take-offs window?
+- [ ] Scale used for the sample sheets is fixed at 1/8" = 1'-0".
+
+## 9. PC mouse and keyboard (the relay)
+
+On the PC, open `https://localhost:8443/pad.html` (accept the certificate warning once), and keep that tab open and in front. Then open `/room.html` in the headset. The pad page should say "Headset connected", and the nav bar should say "PC mouse/keyboard: on".
+
+- [ ] Click the big box on the PC page to capture the mouse. Esc releases it.
+- [ ] Look at a window in the headset and move the mouse. Does the cursor jump to the window you are looking at, then move smoothly?
+- [ ] Is the speed right? Too fast or too slow? (Tell me and I will change it.)
+- [ ] Left click presses buttons. Does it feel as good as the controller trigger?
+- [ ] Switch a window to Drawings (list). Click the search box, then type on the PC keyboard. Does the list filter? Backspace works? Enter or Esc stops typing?
+- [ ] Can you hold the PC mouse button on a title bar and drag a window around with your head?
+- [ ] Wheel over a window resizes it, or changes distance while dragging.
+- [ ] Is it usable while you look at the headset and type on a keyboard you cannot see? Can you touch-type?
+
+## 10. Real take-offs and the mouse model
+
+Needs HammGrid linked (README). Open a real sheet in a drawing window.
+
+- [ ] **Which thing is the mouse steering?** Over the drawing the cursor is a green crosshair, the window frame turns green and the strip chip says `MOUSE: DRAWING`. Over the title bar (the `MOVE` handle) it is the round cursor and the chip says `MOUSE: WINDOW`. Hold `Alt` to steer the window from anywhere. Is that obvious enough?
+- [ ] Wheel over the drawing zooms it at the cursor. Middle or right button drag (or left button when nothing is armed) pans it. Wheel over the title bar or with `Alt` resizes the window.
+- [ ] Controllers: with the ray on a drawing, left stick pans, right stick up/down zooms. Trigger places points when an item is armed, pans when nothing is.
+- [ ] `Set scale` (strip) opens the scale list. Pick one, it saves to HammGrid.
+- [ ] Take-offs window: `+ New item`, click the name box, type, pick a type, `Create and start`.
+- [ ] Count: click each one. Linear: two clicks. Perimeter and area: click points, Enter or click the last point again to finish. `A` then two clicks makes an arc. `B` / `P` box or points for areas. `Shift` snaps to 45 degrees. `Backspace` steps back, `Esc` cancels, `Ctrl+Z` undoes the last placed take-off.
+- [ ] Open the same sheet in HammGrid on the PC. Do the take-offs line up and show the same quantities?
+- [ ] How sharp is the drawing when you zoom in? (It is the 4000 px preview, so it will soften when zoomed a lot.)
+
+## 11. HammGrid-style bar, pane and tools
+
+- [ ] Window: hold the left button on `MOVE` (title bar) and drag to move it. Wheel while holding = nearer/farther. Up/Down arrows while holding = bigger/smaller.
+- [ ] Bottom bar under a drawing: Start/Stop, Hide, Edit, Remove, Delete, Point-to-point/Box, Arc, Undo, Finish, `Lock axes`, `Snap to points`. Remove and Delete ask you to confirm in the bar.
+- [ ] Take-offs window: four tool buttons (each starts a new item), From Template, From Existing, Search, Hide all, rows with play/stop, edit and eye.
+- [ ] New item: name, type, colour, marker shape (count), and Advanced options (output formula, label, properties). The pane shows the formula result with the raw take-off in brackets, like HammGrid.
+- [ ] Click a shape on the drawing (no drag) to select it: Continue, Subtract (area), Delete shape. Ctrl+Z / Ctrl+Y undo and redo placements, edits and deletes.
+- [ ] Count items: `Spaced line` with a spacing like `10'` or `1'-3"`, optional Continuous and Count both ends.
+- [ ] Not built yet: assemblies, Omit, multi-select, scale zones editing.
+
+## 12. Flags and floating panes
+
+- [ ] `Pop out` under a drawing (or `P` with the mouse over the drawing): click two opposite corners. A new window appears showing just that box, with its own pan and zoom. `Reset view` returns to the box. You can take off in it.
+- [ ] `Flag` under a drawing (or `F`): click two corners. The Flags window opens the flag so you can add a description, comment and tags, and make it Private or Published. Save writes to HammGrid.
+- [ ] Flags window: This sheet / All sheets, search, click a row to jump the drawing to the flag, pencil to edit. Clicking a flag on the drawing opens it.
+- [ ] Do flags placed in VR show up in HammGrid on the PC, and the other way round?

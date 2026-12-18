@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HammGrid VR - PC mouse and keyboard</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #15171c; color: #dfe3ea; font-family: system-ui, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #box { width: min(720px, 92vw); text-align: center; }
+  #area {
+    border: 2px dashed #3a3f4b; border-radius: 14px; padding: 60px 24px; cursor: pointer;
+    background: #1b1f28; user-select: none;
+  }
+  #area.on { border-color: #2f8fff; background: #14233a; border-style: solid; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { color: #9aa3b5; line-height: 1.5; margin: 6px 0; }
+  #conn { margin-top: 18px; font-size: 14px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #c0392b; margin-right: 6px; }
+  .dot.ok { background: #43a047; }
+  #last { margin-top: 10px; font-family: ui-monospace, monospace; font-size: 13px; color: #7d8596; min-height: 1.4em; }
+  kbd { background: #2a2e38; padding: 0 5px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="box">
+  <div id="area">
+    <h1 id="title">Click here to send this PC's mouse to the headset</h1>
+    <p>While captured, mouse movement, clicks and the wheel go to the headset's cursor.<br>
+       Press <kbd>Esc</kbd> to release the mouse. Typing goes to the headset whenever this page is in front.</p>
+    <p>Left button: click, place points, drag a window by its title bar. Middle or right button: pan the drawing. Wheel: zoom the drawing.
+       Hold <kbd>Alt</kbd> to steer the window instead of the drawing. <kbd>Shift</kbd> snaps to 45 degrees.</p>
+    <p>In the headset, look at the window you want, move the mouse, and click. Click a text box, then type.</p>
+  </div>
+  <div id="conn"><span class="dot" id="dot"></span><span id="connText">Connecting...</span></div>
+  <div id="last"></div>
+</div>
+<script>
+const area = document.getElementById('area');
+const title = document.getElementById('title');
+const dot = document.getElementById('dot');
+const connText = document.getElementById('connText');
+const last = document.getElementById('last');
+let ws = null;
+let headsets = 0;
+
+function setConn() {
+  const open = ws && ws.readyState === 1;
+  dot.className = 'dot' + (open && headsets > 0 ? ' ok' : '');
+  connText.textContent = !open ? 'Connecting to the VR server...'
+    : headsets > 0 ? `Headset connected (${headsets})` : 'Server reached, but no headset page is open yet (open /room.html in the Quest)';
+}
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/relay?role=pad`);
+  ws.onopen = setConn;
+  ws.onclose = () => { headsets = 0; setConn(); setTimeout(connect, 1500); };
+  ws.onmessage = (e) => {
+    try { const m = JSON.parse(e.data); if (m.t === 'peers') { headsets = m.headsets || 0; setConn(); } } catch (err) { /* ignore */ }
+  };
+}
+connect();
+
+function send(obj) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
+const locked = () => document.pointerLockElement === area;
+area.addEventListener('click', () => { if (!locked()) area.requestPointerLock(); });
+document.addEventListener('pointerlockchange', () => {
+  area.classList.toggle('on', locked());
+  title.textContent = locked() ? 'Mouse captured. Esc to release.' : "Click here to send this PC's mouse to the headset";
+});
+
+// Mouse movement is batched so a fast mouse does not flood the connection.
+let dx = 0;
+let dy = 0;
+document.addEventListener('mousemove', (e) => {
+  if (!locked()) return;
+  dx += e.movementX;
+  dy += e.movementY;
+});
+setInterval(() => {
+  if (dx || dy) { send({ t: 'move', dx, dy }); dx = 0; dy = 0; }
+}, 16);
+document.addEventListener('mousedown', (e) => { if (locked()) { sendMods(e); send({ t: 'down', b: e.button }); e.preventDefault(); } });
+document.addEventListener('mouseup', (e) => { if (locked()) { send({ t: 'up', b: e.button }); e.preventDefault(); } });
+document.addEventListener('wheel', (e) => { if (locked()) { send({ t: 'wheel', dy: e.deltaY }); e.preventDefault(); } }, { passive: false });
+document.addEventListener('contextmenu', (e) => { if (locked()) e.preventDefault(); });
+
+const mods = (e) => ({ shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey });
+let lastMods = '';
+function sendMods(e) {
+  const m = mods(e);
+  const k = JSON.stringify(m);
+  if (k !== lastMods) { lastMods = k; send({ t: 'mods', ...m }); }
+}
+
+function keyMsg(e, down) {
+  sendMods(e); // Shift, Ctrl and Alt state is what the headset needs for snapping and window-vs-drawing control
+  if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt') { if (e.key === 'Alt') e.preventDefault(); return; }
+  const undoKey = e.ctrlKey && !e.altKey && !e.metaKey && (e.key === 'z' || e.key === 'Z');
+  // Leave other browser shortcuts alone (Ctrl+R, F5, Alt+Tab and so on).
+  if (!undoKey && (e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key))) return;
+  if (e.key === 'Escape' && locked()) return; // the browser uses Esc to release the mouse
+  send({ t: 'key', key: e.key, down, ...mods(e) });
+  if (down) last.textContent = `key: ${e.key === ' ' ? 'Space' : e.key}`;
+  e.preventDefault();
+}
+document.addEventListener('keydown', (e) => keyMsg(e, true));
+document.addEventListener('keyup', (e) => keyMsg(e, false));
+</script>
+</body>
+</html>

@@ -2,39 +2,48 @@
 // follows you and drives the selected window, take-off panes that show the
 // drawing you are looking at, and saved layouts. All content is sample data.
 import * as THREE from 'three';
-import { VRButton } from 'three/addons/webxr/VRButton.js';
-import { SHEETS, TAKEOFFS, DOCS, FLAGS, sheetCanvas } from './charts.js';
+import * as TK from './takeoff.js';
+import '/vendor/takeoffFormulaCore.js';
+import { SHEETS, TAKEOFFS, DOCS, FLAGS, sheetCanvas, dataState, useRealSheets, setImageLoadedHandler, hgImage, thumbUrl, previewUrl } from './charts.js';
 
 const TB = 110; // title bar height in canvas px
 const STRIP = 100; // sheet control strip height
+const BAR_H = 220; // HammGrid-style take-off bar under the drawing
 const SENS = 2.5; // gaze-warp mouse: canvas px per mouse px
 const LAYOUT_KEY = 'hammgridvr.layout.v1';
+const NAV_KEY = 'hammgridvr.nav.v1';
+const MARKS_KEY = 'hammgridvr.marks.v1';
+const NAV_DEFAULT = { off: [0, -0.4, -1.25], width: 1.5 }; // where the nav bar sits relative to your head
+const NAV_TILT = -0.35;
+const PX_PER_FT = 3072 / 288; // sample sheets are 36 in wide at 1/8" = 1'-0" (288 ft across)
 const UP = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 const DIMS = {
-  drawings: { cw: 3072, ch: TB + STRIP + 2048, w: 1.8 },
+  drawings: { cw: 3072, ch: TB + STRIP + 2048 + BAR_H, w: 1.8 },
   takeoffs: { cw: 1536, ch: 2048, w: 0.9 },
   documents: { cw: 1536, ch: 2048, w: 0.9 },
   flags: { cw: 1536, ch: 2048, w: 0.9 },
-  nav: { cw: 2816, ch: 220, w: 1.5 },
+  nav: { cw: 3072, ch: 220, w: 1.5 },
   puck: { cw: 256, ch: 256, w: 0.09 },
 };
 const KIND_LABEL = { drawings: 'Drawings', takeoffs: 'Take-offs', documents: 'Documents', flags: 'Flags' };
 
 // ---------- three.js basics ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
-document.getElementById('vrbtn').appendChild(VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x15171c);
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 60);
 camera.position.set(0, 1.3, 0);
-scene.add(new THREE.GridHelper(14, 28, 0x3a4050, 0x262a33));
+const grid = new THREE.GridHelper(14, 28, 0x3a4050, 0x262a33);
+scene.add(grid);
+const BG = new THREE.Color(0x15171c);
 
 // ---------- state ----------
 const app = {
@@ -45,6 +54,14 @@ const app = {
   activeSheetWinId: null, // the drawing window you are looking at
   navHidden: false,
   gazeMode: new URLSearchParams(location.search).has('gaze'),
+  passthrough: false,
+  textFocus: null, // { win } the window whose search box is taking typing
+  relayOpen: false,
+  pads: 0, // PC companion pages connected to the relay
+  navOff: new THREE.Vector3(),
+  tk: { items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
+  mods: { shift: false, ctrl: false, alt: false },
+  pan: null, // { win, ax, ay, src } a drawing being dragged
   cursor: { win: null, u: 0.5, v: 0.5, src: 'mouse' },
   grab: null,
   lastCtrl: null,
@@ -82,6 +99,35 @@ class Win {
     this.followOffset = new THREE.Vector3();
     this.followQuat = new THREE.Quaternion();
     this.selectedRow = -1;
+    this.search = '';
+    this.tmode = 'list'; // take-off window: 'list' | 'new'
+    this.scroll = 0;
+    this.newName = '';
+    this.newType = 'area';
+    this.editId = null;
+    this.newColor = '#e53935';
+    this.newShape = 'square';
+    this.newFormula = '';
+    this.newLabel = '';
+    this.advanced = false;
+    this.extraProps = [];
+    this.templates = null;
+    this.spacing = '';
+    this.floating = false;
+    this.label = '';
+    this.box = null;
+    this.gotoBox = null;
+    this.ftab = 'sheet';
+    this.fid = null;
+    this.fdesc = '';
+    this.fcomment = '';
+    this.ftags = '';
+    this.fconfirm = false;
+    for (let i = 0; i < 4; i++) { this[`pn${i}`] = ''; this[`pv${i}`] = ''; }
+    this.scaleMenu = false;
+    this.view = null;
+    this.viewKey = null;
+    this.ctrlMode = null;
     this.hoverKey = null;
     this.regions = [];
     this.dirty = true;
@@ -104,6 +150,8 @@ class Win {
   setKind(kind) {
     this.kind = kind;
     this.mode = 'list';
+    this.tmode = 'list';
+    this.scaleMenu = false;
     this.selectedRow = -1;
     const d = DIMS[kind];
     this.cw = d.cw;
@@ -126,6 +174,7 @@ class Win {
     const pad = this.kind === 'nav' || this.kind === 'puck' ? 0.02 : 0.05;
     this.mesh.scale.set(this.width, this.height, 1);
     this.frame.scale.set(this.width + pad, this.height + pad, 1);
+    layoutPane(this);
   }
 
   dispose() {
@@ -133,6 +182,7 @@ class Win {
     this.tex.dispose();
     this.mesh.geometry.dispose();
     this.frame.geometry.dispose();
+    if (this.pane) { this.pane.geometry.dispose(); this.pane.material.dispose(); this.over.geometry.dispose(); this.over.material.dispose(); this.overTex.dispose(); }
   }
 }
 
@@ -218,8 +268,15 @@ function drawTitle(w, g, title) {
   const sel = w === app.selected;
   g.fillStyle = sel ? '#1d4f86' : '#262b36';
   g.fillRect(0, 0, w.cw, TB);
-  txt(g, title, 30, 72, 52, '#fff', true);
   w.regions.push({ x: 0, y: 0, w: w.cw, h: TB, grab: true, key: 'title' });
+  // Drag handle: the whole title bar moves the window; this chip just makes that obvious.
+  g.fillStyle = w.hoverKey === 'title' ? '#4d6794' : '#3b4a66';
+  rrect(g, 18, 14, 190, TB - 28, 14);
+  g.fill();
+  g.fillStyle = '#aebbd6';
+  for (let i = 0; i < 3; i++) { rrect(g, 36, 34 + i * 18, 40, 7, 3); g.fill(); }
+  txt(g, 'MOVE', 92, 72, 34, '#dbe5f7', true);
+  txt(g, title, 236, 72, 52, '#fff', true);
   let x = w.cw - 20;
   const items = [
     ['x', 90, () => closeWin(w), false],
@@ -246,67 +303,408 @@ function drawWin(w) {
   g.fillRect(0, 0, w.cw, w.ch);
   if (w.kind === 'drawings') return w.mode === 'sheet' ? drawSheet(w, g) : drawSheetList(w, g);
   if (w.kind === 'takeoffs') return drawTakeoffs(w, g);
+  if (w.kind === 'flags' && dataState.mode === 'real') return drawFlags(w, g);
   return drawSimpleList(w, g, w.kind === 'documents' ? DOCS : FLAGS);
 }
 
 function drawSheetList(w, g) {
-  drawTitle(w, g, 'Drawings');
+  drawTitle(w, g, dataState.mode === 'real' ? `Drawings - ${dataState.project.name}` : 'Drawings (sample data)');
+  const focused = app.textFocus && app.textFocus.win === w && app.textFocus.field === 'search';
+  w.regions.push({ x: 30, y: TB + 24, w: w.cw - 60, h: 90, key: 'search', fn: () => focusField(w, 'search') });
   g.fillStyle = '#10131a';
   rrect(g, 30, TB + 24, w.cw - 60, 90, 16);
   g.fill();
-  txt(g, 'Search sheets...   (search and filters are not built yet)', 56, TB + 84, 40, '#7d8596');
+  if (focused) { g.strokeStyle = '#2f8fff'; g.lineWidth = 5; g.stroke(); }
+  if (w.search || focused) txt(g, `${w.search}${focused ? '|' : ''}`, 56, TB + 84, 44, '#f1f3f7');
+  else txt(g, 'Search sheets...  (click here, then type on the PC keyboard)', 56, TB + 84, 40, '#7d8596');
+  const q = w.search.trim().toLowerCase();
+  const shown = SHEETS.map((s, i) => [s, i]).filter(([s]) => !q || `${s.number} ${s.title}`.toLowerCase().includes(q));
+  if (!shown.length) txt(g, 'No sheets match.', 56, TB + 220, 44, '#9aa3b5');
   const colW = (w.cw - 90) / 2;
-  SHEETS.forEach((s, i) => {
-    const x = 30 + (i % 2) * (colW + 30);
-    const y = TB + 150 + Math.floor(i / 2) * 170;
+  shown.forEach(([s, i], n) => {
+    const x = 30 + (n % 2) * (colW + 30);
+    const y = TB + 150 + Math.floor(n / 2) * 170;
     btn(w, g, x, y, colW, 150, '', () => {
       w.mode = 'sheet';
       w.sheetIdx = i;
       markAll();
     });
-    txt(g, s.number, x + 40, y + 95, 66, '#fff', true);
-    txt(g, s.title, x + 300, y + 92, 44, '#c9ced8');
+    let tx = x + 40;
+    if (s.versionId) {
+      const th = hgImage(thumbUrl(s));
+      g.fillStyle = '#fff';
+      g.fillRect(x + 14, y + 10, 200, 130);
+      if (th) {
+        const k = Math.min(200 / th.naturalWidth, 130 / th.naturalHeight);
+        g.drawImage(th, x + 14 + (200 - th.naturalWidth * k) / 2, y + 10 + (130 - th.naturalHeight * k) / 2, th.naturalWidth * k, th.naturalHeight * k);
+      }
+      tx = x + 240;
+    }
+    txt(g, s.number, tx, y + 70, 60, '#fff', true);
+    txt(g, s.title.slice(0, 34), tx, y + 122, 38, '#c9ced8');
   });
 }
 
 function drawSheet(w, g) {
   const s = SHEETS[w.sheetIdx];
-  drawTitle(w, g, `${s.number}  ${s.title}`);
+  const d = getSD(s);
+  drawTitle(w, g, w.floating ? w.label : `${s.number}  ${s.title}`);
   g.fillStyle = '#20242d';
   g.fillRect(0, TB, w.cw, STRIP);
-  btn(w, g, 24, TB + 12, 380, STRIP - 24, 'Back to list', () => { w.mode = 'list'; markAll(); });
-  btn(w, g, 424, TB + 12, 220, STRIP - 24, 'Prev', () => stepSheet(w, -1));
-  btn(w, g, 664, TB + 12, 220, STRIP - 24, 'Next', () => stepSheet(w, 1));
-  btn(w, g, 904, TB + 12, 260, STRIP - 24, 'History', () => setStatus('Revision history is not built yet.'));
-  txt(g, `${w.sheetIdx + 1} of ${SHEETS.length}`, 1200, TB + 66, 40, '#c9ced8');
-  if (w.id === app.activeSheetWinId) txt(g, 'ACTIVE: take-offs follow this sheet', 1440, TB + 66, 40, '#f0a030', true);
-  g.drawImage(sheetCanvas(w.sheetIdx), 0, TB + STRIP, w.cw, 2048);
+  if (w.floating) btn(w, g, 24, TB + 12, 300, STRIP - 24, 'Reset view', () => { w.gotoBox = w.box; w.dirty = true; markOverlays(); });
+  else {
+    btn(w, g, 24, TB + 12, 300, STRIP - 24, 'Back to list', () => { w.mode = 'list'; w.scaleMenu = false; markAll(); });
+    btn(w, g, 340, TB + 12, 170, STRIP - 24, 'Prev', () => stepSheet(w, -1));
+    btn(w, g, 526, TB + 12, 170, STRIP - 24, 'Next', () => stepSheet(w, 1));
+  }
+  const scaleTxt = d.state !== 'ready' ? 'Loading...' : d.feetPerInch ? TK.scaleLabel(d.feetPerInch) : 'Set scale';
+  btn(w, g, 714, TB + 12, 360, STRIP - 24, scaleTxt, () => { w.scaleMenu = !w.scaleMenu; w.dirty = true; }, { size: 34, active: d.state === 'ready' && !d.feetPerInch });
+  if (!w.floating) txt(g, `${w.sheetIdx + 1} of ${SHEETS.length}`, 1100, TB + 64, 34, '#c9ced8');
+  if (w.id === app.activeSheetWinId) txt(g, 'ACTIVE', 1250, TB + 64, 34, '#f0a030', true);
+  // Which thing the mouse is steering right now: the drawing, or the window.
+  const m = w.ctrlMode;
+  g.fillStyle = m === 'pane' ? '#1f6b2e' : m === 'window' ? '#1d4f86' : '#2a2f3a';
+  rrect(g, 2720, TB + 12, 328, STRIP - 24, 14);
+  g.fill();
+  txt(g, m === 'pane' ? 'MOUSE: DRAWING' : m === 'window' ? 'MOUSE: WINDOW' : 'MOUSE: -', 2884, TB + 62, 32, '#fff', true, 'center');
+  if (w.scaleMenu) drawScaleMenu(w, g, d);
+  else w.regions.push({ x: 0, y: PANE_Y, w: w.cw, h: PANE_H, key: 'pane', pane: true });
+  drawBar(w, g, d);
+}
+
+// A text box: click it, then type on the PC keyboard.
+function field(w, g, key, x, y, fw, fh, ph, size = 38) {
+  const focused = app.textFocus && app.textFocus.win === w && app.textFocus.field === key;
+  w.regions.push({ x, y, w: fw, h: fh, key, field: true, fn: () => focusField(w, key) });
+  g.fillStyle = '#10131a';
+  rrect(g, x, y, fw, fh, 14);
+  g.fill();
+  if (focused) { g.strokeStyle = '#2f8fff'; g.lineWidth = 5; g.stroke(); }
+  const v = w[key] || '';
+  if (v || focused) txt(g, `${v}${focused ? '|' : ''}`.slice(-34), x + 18, y + fh / 2 + size * 0.35, size, '#f1f3f7');
+  else txt(g, ph, x + 18, y + fh / 2 + size * 0.33, size - 4, '#7d8596');
+}
+
+// A toggle with a dot, like HammGrid's chip toggles.
+function chip(w, g, x, y, bw, h, label, on, fn) {
+  btn(w, g, x, y, bw, h, label, fn, { size: 32, active: on });
+  g.beginPath();
+  g.arc(x + 30, y + h / 2, 10, 0, Math.PI * 2);
+  g.fillStyle = on ? '#fff' : '#6b7488';
+  g.fill();
+}
+
+function selInst(d) {
+  const sel = app.tk.sel;
+  return sel && sel.d === d ? d.instances.find((i) => i.id === sel.id) || null : null;
+}
+
+// HammGrid's bottom action bar: what you are tracing and how, plus Lock axes and Snap to points.
+function drawBar(w, g, d) {
+  const tk = app.tk;
+  const y0 = BAR_Y;
+  g.fillStyle = '#171a21';
+  g.fillRect(0, y0, w.cw, BAR_H);
+  g.fillStyle = '#2f3644';
+  g.fillRect(0, y0, w.cw, 4);
+  if (dataState.mode !== 'real') { txt(g, 'Link HammGrid to take off (see the README).', 40, y0 + 120, 40, '#9aa3b5'); return; }
+  const armed = tk.armedId ? tk.byId.get(tk.armedId) : null;
+  const si = selInst(d);
+  const cur = armed || (si && tk.byId.get(si.item_id)) || (tk.selItemId ? tk.byId.get(tk.selItemId) : null);
+  const h = 84;
+  const r1 = y0 + 14;
+  const r2 = y0 + 118;
+  let x = 24;
+  const put = (row, label, bw, fn, o) => { btn(w, g, x, row, bw, h, label, fn, { size: 34, ...o }); x += bw + 12; };
+
+  if (tk.confirm) {
+    txt(g, tk.confirm.text, x, r1 + 56, 38, '#ffcc80', true);
+    x = w.cw - 560;
+    put(r1, 'Yes', 250, () => { const f = tk.confirm.fn; tk.confirm = null; w.dirty = true; f(); }, { active: true });
+    put(r1, 'Cancel', 250, () => { tk.confirm = null; markAll(); });
+  } else if (cur) {
+    g.fillStyle = cur.color;
+    g.fillRect(x, r1 + 12, 26, h - 24);
+    x += 42;
+    const here = d.instances.filter((i) => i.item_id === cur.id).reduce((a, i) => a + i.quantity, 0);
+    txt(g, cur.name.slice(0, 20), x, r1 + 38, 36, '#fff', true);
+    txt(g, `${fmtItemQty(cur, here)} on this sheet${si ? '  -  shape selected' : ''}`.slice(0, 44), x, r1 + 74, 27, '#9fd0ff');
+    x += 640;
+    if (armed) put(r1, 'Stop', 140, stopTakeoff, { active: true }); else put(r1, 'Start', 140, () => armItem(cur.id));
+    if (si && si.item_type !== 'count') put(r1, 'Continue', 190, startContinue);
+    if (si && si.item_type === 'area') put(r1, 'Subtract', 190, startSubtract);
+    if (si) put(r1, 'Delete shape', 250, deleteSel);
+    put(r1, tk.hidden.has(cur.id) ? 'Unhide' : 'Hide', 150, () => toggleHide(cur.id));
+    put(r1, 'Edit', 130, () => editItem(cur));
+    put(r1, 'Remove', 170, () => askRemove(cur, d));
+    put(r1, 'Delete', 170, () => askDelete(cur));
+  } else {
+    txt(g, 'Press play on a take-off in the Take-offs window, or click a shape on the drawing to select it.', x, r1 + 56, 34, '#9aa3b5');
+  }
+
+  x = 24;
+  if (armed) {
+    if (tk.subInto) { txt(g, 'SUBTRACTING from the selected area', x, r2 + 56, 32, '#ffb74d', true); x += 560; }
+    else if (tk.contInto) { txt(g, 'CONTINUING the selected shape', x, r2 + 56, 32, '#ffb74d', true); x += 520; }
+    if (armed.type === 'area') {
+      put(r2, 'Point-to-point', 300, () => { tk.mode = 'points'; tk.draft = []; markAll(); markOverlays(); }, { active: tk.mode === 'points' });
+      put(r2, 'Box', 150, () => { tk.mode = 'box'; tk.draft = []; tk.arc = null; markAll(); markOverlays(); }, { active: tk.mode === 'box' });
+    }
+    if (armed.type === 'count') {
+      chip(w, g, x, r2, 270, h, 'Spaced line', tk.spaced, () => { tk.spaced = !tk.spaced; tk.draft = []; markAll(); markOverlays(); });
+      x += 282;
+      if (tk.spaced) {
+        txt(g, 'Spacing', x, r2 + 56, 30, '#c9ced8');
+        field(w, g, 'spacing', x + 130, r2, 290, h, '12" or 1\'-3"', 34);
+        x += 440;
+        chip(w, g, x, r2, 250, h, 'Continuous', tk.spacedCont, () => { tk.spacedCont = !tk.spacedCont; markAll(); });
+        x += 262;
+        chip(w, g, x, r2, 340, h, 'Count both ends', tk.spacedEnds, () => { tk.spacedEnds = !tk.spacedEnds; markAll(); });
+        x += 352;
+      }
+    } else if (!(armed.type === 'area' && tk.mode === 'box')) {
+      put(r2, 'Arc', 130, startArc, { active: !!tk.arc });
+    }
+    put(r2, 'Undo', 140, undoStep);
+    put(r2, 'Finish', 160, finishDraft);
+  }
+  let rx = w.cw - 24;
+  rx -= 190;
+  chip(w, g, rx, r2, 190, h, 'Flag', tk.boxTool === 'flag', () => setBoxTool('flag'));
+  rx -= 12 + 250;
+  chip(w, g, rx, r2, 250, h, 'Pop out', tk.boxTool === 'pop', () => setBoxTool('pop'));
+  rx -= 24 + 330;
+  chip(w, g, rx, r2, 330, h, 'Snap to points', tk.snap, () => { tk.snap = !tk.snap; markAll(); markOverlays(); });
+  rx -= 12 + 270;
+  chip(w, g, rx, r2, 270, h, 'Lock axes', tk.axisLock, () => { tk.axisLock = !tk.axisLock; markAll(); markOverlays(); });
+}
+
+function drawScaleMenu(w, g, d) {
+  g.fillStyle = '#1a1d24';
+  g.fillRect(0, PANE_Y, w.cw, PANE_H);
+  txt(g, `Scale for ${SHEETS[w.sheetIdx].number}`, 60, PANE_Y + 100, 64, '#fff', true);
+  txt(g, 'Quantities use this. It is saved to HammGrid, so the PC sees it too.', 60, PANE_Y + 160, 36, '#9aa3b5');
+  const cols = 3;
+  const bw = (w.cw - 120 - (cols - 1) * 24) / cols;
+  TK.STANDARD_SCALES.forEach((sc, i) => {
+    const x = 60 + (i % cols) * (bw + 24);
+    const y = PANE_Y + 220 + Math.floor(i / cols) * 170;
+    const on = d.feetPerInch && Math.abs(d.feetPerInch - sc.feetPerInch) < 0.0001;
+    btn(w, g, x, y, bw, 140, sc.label, () => setSheetScale(d, sc.feetPerInch, w), { size: 46, active: !!on });
+  });
+  btn(w, g, 60, PANE_Y + PANE_H - 190, 420, 130, 'Cancel', () => { w.scaleMenu = false; w.dirty = true; }, { size: 44 });
+}
+
+function toolIcon(g, type, cx, cy, color) {
+  g.save();
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.lineWidth = 8;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  if (type === 'linear') { g.beginPath(); g.moveTo(cx - 30, cy + 22); g.lineTo(cx + 30, cy - 22); g.stroke(); }
+  else if (type === 'perimeter') { g.beginPath(); g.moveTo(cx - 32, cy + 20); g.lineTo(cx - 10, cy - 20); g.lineTo(cx + 14, cy + 6); g.lineTo(cx + 34, cy - 22); g.stroke(); }
+  else if (type === 'area') { g.beginPath(); g.moveTo(cx - 30, cy + 22); g.lineTo(cx - 22, cy - 22); g.lineTo(cx + 30, cy - 12); g.lineTo(cx + 24, cy + 24); g.closePath(); g.globalAlpha = 0.35; g.fill(); g.globalAlpha = 1; g.stroke(); }
+  else { g.fillRect(cx - 20, cy - 20, 40, 40); }
+  g.restore();
+}
+
+function iconBtn(w, g, x, y, s, kind, fn, on) {
+  btn(w, g, x, y, s, s, '', fn, { active: on });
+  const cx = x + s / 2;
+  const cy = y + s / 2;
+  g.save();
+  g.fillStyle = '#fff';
+  g.strokeStyle = '#fff';
+  g.lineWidth = 6;
+  g.lineCap = 'round';
+  if (kind === 'play') { g.beginPath(); g.moveTo(cx - 11, cy - 19); g.lineTo(cx + 19, cy); g.lineTo(cx - 11, cy + 19); g.closePath(); g.fill(); }
+  else if (kind === 'stop') { g.fillRect(cx - 16, cy - 16, 32, 32); }
+  else if (kind === 'eye' || kind === 'eyeoff') {
+    g.globalAlpha = kind === 'eyeoff' ? 0.55 : 1;
+    g.beginPath(); g.ellipse(cx, cy, 25, 15, 0, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(cx, cy, 7, 0, Math.PI * 2); g.fill();
+    if (kind === 'eyeoff') { g.beginPath(); g.moveTo(cx - 26, cy + 20); g.lineTo(cx + 26, cy - 20); g.stroke(); }
+  } else if (kind === 'edit') {
+    g.beginPath(); g.moveTo(cx - 18, cy + 18); g.lineTo(cx + 16, cy - 16); g.stroke();
+    g.fillRect(cx - 22, cy + 16, 12, 6);
+  }
+  g.restore();
+}
+
+function activeSheetData() {
+  const a = activeWin();
+  return a ? winSD(a) : null;
+}
+
+// Items shown in the pane: those placed on this drawing, plus any pulled in or just made.
+function itemsOnSheet(d) {
+  const tk = app.tk;
+  const ids = new Set();
+  if (d) { for (const i of d.instances) ids.add(i.item_id); for (const id of pinSet(d)) ids.add(id); }
+  if (tk.armedId) ids.add(tk.armedId);
+  if (tk.selItemId) ids.add(tk.selItemId);
+  return tk.items.filter((it) => ids.has(it.id));
 }
 
 function drawTakeoffs(w, g) {
   drawTitle(w, g, 'Take-offs');
-  const a = activeWin();
-  if (!a) {
-    txt(g, 'Look at a drawing and its', 40, TB + 140, 52, '#9aa3b5');
-    txt(g, 'take-offs show up here.', 40, TB + 210, 52, '#9aa3b5');
+  const tk = app.tk;
+  if (dataState.mode !== 'real') {
+    txt(g, 'Link HammGrid to take off', 40, TB + 140, 48, '#9aa3b5');
+    txt(g, '(see the README, node setup-hammgrid.js)', 40, TB + 210, 38, '#7d8596');
     return;
   }
-  const idx = a.sheetIdx;
-  const s = SHEETS[idx];
+  if (w.tmode === 'new') return drawItemForm(w, g);
+  if (w.tmode === 'templates' || w.tmode === 'existing') return drawPicker(w, g);
+  const a = activeWin();
+  const s = a ? SHEETS[a.sheetIdx] : null;
+  const d = s ? getSD(s) : null;
   g.fillStyle = '#3a2e12';
-  g.fillRect(0, TB, w.cw, 110);
-  txt(g, `Showing ${s.number}`, 30, TB + 52, 46, '#f0a030', true);
-  txt(g, s.title, 30, TB + 96, 34, '#d9c9a0');
-  (TAKEOFFS[s.number] || []).forEach((it, i) => {
-    const y = TB + 140 + i * 150;
-    const sel = w.selectedRow === i;
-    btn(w, g, 24, y, w.cw - 48, 130, '', () => { w.selectedRow = sel ? -1 : i; w.dirty = true; });
-    if (sel) { g.strokeStyle = '#2f8fff'; g.lineWidth = 6; rrect(g, 24, y, w.cw - 48, 130, 18); g.stroke(); }
-    g.fillStyle = it.color;
-    g.fillRect(50, y + 30, 28, 70);
-    txt(g, it.name, 100, y + 58, 40, '#fff');
-    txt(g, it.qty, 100, y + 108, 44, '#9fd0ff', true);
+  g.fillRect(0, TB, w.cw, 96);
+  if (!s) {
+    txt(g, 'Look at a drawing to take it off.', 30, TB + 62, 42, '#d9c9a0');
+  } else {
+    txt(g, `Sheet ${s.number}`, 30, TB + 46, 44, '#f0a030', true);
+    txt(g, d.state !== 'ready' ? 'Loading...' : d.feetPerInch ? TK.scaleLabel(d.feetPerInch) : 'No scale set (use Set scale on the drawing)', 30, TB + 84, 30, d.feetPerInch ? '#d9c9a0' : '#ff8a65');
+  }
+  const armed = tk.armedId ? tk.byId.get(tk.armedId) : null;
+  // HammGrid's four tool buttons: each starts a brand-new item.
+  const tw = (w.cw - 48 - 3 * 14) / 4;
+  ['linear', 'perimeter', 'area', 'count'].forEach((t, i) => {
+    const x = 24 + i * (tw + 14);
+    const on = !!armed && armed.type === t;
+    btn(w, g, x, TB + 112, tw, 110, '', () => openForm(w, t, null), { active: on });
+    toolIcon(g, t, x + tw / 2, TB + 154, '#fff');
+    txt(g, t[0].toUpperCase() + t.slice(1), x + tw / 2, TB + 206, 28, '#dfe6f5', false, 'center');
   });
+  btn(w, g, 24, TB + 236, (w.cw - 62) / 2, 80, 'From Template...', () => { w.tmode = 'templates'; w.scroll = 0; loadTemplates(w); }, { size: 34 });
+  btn(w, g, 38 + (w.cw - 62) / 2, TB + 236, (w.cw - 62) / 2, 80, 'From Existing...', () => { w.tmode = 'existing'; w.scroll = 0; w.dirty = true; }, { size: 34 });
+  field(w, g, 'search', 24, TB + 332, w.cw - 48, 76, 'Search take-offs...', 38);
+
+  const onSheet = itemsOnSheet(d);
+  const allHidden = onSheet.length > 0 && onSheet.every((i) => tk.hidden.has(i.id));
+  if (onSheet.length) btn(w, g, 24, TB + 420, w.cw - 48, 66, allHidden ? 'Unhide all' : 'Hide all', () => { for (const i of onSheet) { if (allHidden) tk.hidden.delete(i.id); else tk.hidden.add(i.id); } markAll(); markOverlays(); }, { size: 32 });
+
+  const q = (w.search || '').trim().toLowerCase();
+  const items = onSheet.filter((it) => !q || it.name.toLowerCase().includes(q) || tk.armedId === it.id);
+  const sheetQty = new Map();
+  if (d) for (const inst of d.instances) sheetQty.set(inst.item_id, (sheetQty.get(inst.item_id) || 0) + inst.quantity);
+  const y0 = TB + 504;
+  const rowH = 118;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, items.length - room)));
+  if (!items.length) {
+    txt(g, onSheet.length ? 'No take-offs match.' : 'Nothing on this drawing yet.', 40, y0 + 60, 38, '#9aa3b5');
+    if (!onSheet.length) txt(g, 'Pick a tool above, or use From Template / From Existing.', 40, y0 + 112, 30, '#7d8596');
+  }
+  items.slice(w.scroll, w.scroll + room).forEach((it, i) => {
+    const y = y0 + i * rowH;
+    const isArmed = tk.armedId === it.id;
+    const isSel = tk.selItemId === it.id;
+    const hid = tk.hidden.has(it.id);
+    btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => { tk.selItemId = isSel ? null : it.id; tk.sel = null; markAll(); markOverlays(); });
+    if (isArmed || isSel) { g.strokeStyle = isArmed ? '#43a047' : '#2f8fff'; g.lineWidth = 6; rrect(g, 24, y, w.cw - 48, rowH - 10, 18); g.stroke(); }
+    g.fillStyle = hid ? '#555d6d' : it.color;
+    g.fillRect(48, y + 20, 26, rowH - 50);
+    txt(g, it.name.slice(0, 22), 96, y + 48, 38, hid ? '#8f99ad' : '#fff');
+    txt(g, fmtItemQty(it, sheetQty.get(it.id) || 0).slice(0, 34), 96, y + 90, 30, hid ? '#6c7587' : '#9fd0ff');
+    let bx = w.cw - 24 - 94;
+    iconBtn(w, g, bx, y + 8, 84, hid ? 'eyeoff' : 'eye', () => toggleHide(it.id), false);
+    bx -= 96;
+    iconBtn(w, g, bx, y + 8, 84, isArmed ? 'stop' : 'play', () => armItem(it.id), isArmed);
+    if (isArmed || isSel) { bx -= 96; iconBtn(w, g, bx, y + 8, 84, 'edit', () => editItem(it), false); }
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 250, 92, 'Undo', undoLast, { size: 38 });
+  btn(w, g, 290, by, 250, 92, 'Redo', redoLast, { size: 38 });
+  btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
+}
+
+// Pick a template, or pull an existing item onto this drawing.
+function drawPicker(w, g) {
+  const tk = app.tk;
+  const isT = w.tmode === 'templates';
+  txt(g, isT ? 'From template' : 'From existing item', 40, TB + 80, 52, '#fff', true);
+  txt(g, isT ? 'Creates a new item in this project from a firm template.' : 'Items from this project that are not on this drawing yet.', 40, TB + 130, 30, '#9aa3b5');
+  const d = activeSheetData();
+  let rows;
+  if (isT) rows = w.templates || [];
+  else {
+    const on = new Set(itemsOnSheet(d).map((i) => i.id));
+    rows = tk.items.filter((i) => !on.has(i.id));
+  }
+  const y0 = TB + 170;
+  const rowH = 112;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 140) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, rows.length - room)));
+  if (!rows.length) txt(g, isT ? (w.templates ? 'No templates yet (make them on the PC).' : 'Loading...') : 'Every item is already on this drawing.', 40, y0 + 60, 36, '#9aa3b5');
+  rows.slice(w.scroll, w.scroll + room).forEach((r, i) => {
+    const y = y0 + i * rowH;
+    btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => (isT ? itemFromTemplate(w, r) : pullExisting(w, r)));
+    g.fillStyle = r.color;
+    g.fillRect(48, y + 18, 26, rowH - 46);
+    txt(g, r.name.slice(0, 26), 96, y + 48, 38, '#fff');
+    txt(g, r.type + (r.formula ? '  -  has formula' : ''), 96, y + 88, 28, '#9fd0ff');
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 300, 92, 'Back', () => { w.tmode = 'list'; w.scroll = 0; w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
+}
+
+const PALETTE = ['#e53935', '#d81b60', '#8e24aa', '#3949ab', '#039be5', '#00acc1', '#00897b', '#43a047', '#c0ca33', '#fdd835', '#fb8c00', '#6d4c41'];
+
+// New item / edit item, with HammGrid's advanced options (color, shape, formula, properties).
+function drawItemForm(w, g) {
+  const editing = !!w.editId;
+  const T = TB + 14;
+  txt(g, editing ? 'Edit take-off item' : 'New take-off item', 40, T + 56, 52, '#fff', true);
+  txt(g, 'Name', 40, T + 108, 30, '#9aa3b5');
+  field(w, g, 'newName', 24, T + 120, w.cw - 48, 92, 'Click here, then type on the PC keyboard', 42);
+  txt(g, 'Type', 40, T + 262, 30, '#9aa3b5');
+  ['linear', 'perimeter', 'area', 'count'].forEach((t, i) => {
+    const bw = (w.cw - 48 - 3 * 12) / 4;
+    btn(w, g, 24 + i * (bw + 12), T + 274, bw, 84, t[0].toUpperCase() + t.slice(1), () => { if (!editing) { w.newType = t; w.dirty = true; } }, { size: 34, active: w.newType === t });
+  });
+  txt(g, 'Color', 40, T + 394, 30, '#9aa3b5');
+  PALETTE.forEach((c, i) => {
+    const bw = (w.cw - 48 - 5 * 10) / 6;
+    const x = 24 + (i % 6) * (bw + 10);
+    const y = T + 406 + Math.floor(i / 6) * 84;
+    btn(w, g, x, y, bw, 74, '', () => { w.newColor = c; w.dirty = true; });
+    g.fillStyle = c;
+    rrect(g, x + 10, y + 10, bw - 20, 54, 12);
+    g.fill();
+    if (w.newColor === c) { g.strokeStyle = '#fff'; g.lineWidth = 6; rrect(g, x + 4, y + 4, bw - 8, 66, 14); g.stroke(); }
+  });
+  let y = T + 590;
+  if (w.newType === 'count' && !editing) {
+    txt(g, 'Marker shape', 40, y + 30, 30, '#9aa3b5');
+    ['square', 'circle', 'triangle', 'diamond'].forEach((sh, i) => {
+      const bw = (w.cw - 48 - 3 * 12) / 4;
+      btn(w, g, 24 + i * (bw + 12), y + 44, bw, 76, sh[0].toUpperCase() + sh.slice(1), () => { w.newShape = sh; w.dirty = true; }, { size: 32, active: w.newShape === sh });
+    });
+    y += 140;
+  }
+  btn(w, g, 24, y + 10, w.cw - 48, 76, w.advanced ? 'Advanced options  (hide)' : 'Advanced options...', () => { w.advanced = !w.advanced; w.dirty = true; }, { size: 34 });
+  y += 100;
+  if (w.advanced) {
+    txt(g, 'Output formula (uses the properties below and "takeoff")', 40, y + 30, 28, '#9aa3b5');
+    field(w, g, 'newFormula', 24, y + 42, w.cw - 48, 80, 'e.g. takeoff * Height', 38);
+    txt(g, 'Output label', 40, y + 160, 28, '#9aa3b5');
+    field(w, g, 'newLabel', 24, y + 172, w.cw - 48, 80, 'e.g. SF of drywall', 38);
+    txt(g, 'Properties  (name, then a number or a formula)', 40, y + 292, 28, '#9aa3b5');
+    const fw = (w.cw - 48 - 12) / 2;
+    for (let i = 0; i < 4; i++) {
+      field(w, g, `pn${i}`, 24, y + 304 + i * 92, fw, 80, 'Name', 36);
+      field(w, g, `pv${i}`, 36 + fw, y + 304 + i * 92, fw, 80, 'Value', 36);
+    }
+  }
+  const by = w.ch - 120;
+  btn(w, g, 24, by, 520, 96, editing ? 'Save' : 'Create and start', () => submitItem(w), { size: 40, active: !!w.newName.trim() });
+  btn(w, g, 560, by, 300, 96, 'Cancel', () => { w.tmode = 'list'; w.editId = null; w.dirty = true; }, { size: 40 });
 }
 
 function drawSimpleList(w, g, items) {
@@ -331,18 +729,27 @@ function drawNav(w, g) {
     ['Take-offs', () => setSelKind('takeoffs'), sel && sel.kind === 'takeoffs'],
     ['Documents', () => setSelKind('documents'), sel && sel.kind === 'documents'],
     ['Flags', () => setSelKind('flags'), sel && sel.kind === 'flags'],
-    ['Follow me', () => sel && toggleFollow(sel), sel && sel.follow],
+    ['Follow', () => sel && toggleFollow(sel), sel && sel.follow],
     ['Close', () => sel && closeWin(sel)],
     ['Desk', () => preset('desk')],
     ['Wall', () => preset('wall')],
     ['Save', saveLayout],
+    ['Passthrough', () => setPassthrough(!app.passthrough), app.passthrough],
     ['Hide', () => setNavHidden(true)],
   ];
   const bw = (w.cw - 24) / spec.length;
   spec.forEach(([label, fn, act], i) => {
-    btn(w, g, 12 + i * bw + 6, 14, bw - 12, 120, label, fn, { active: !!act, size: 40 });
+    btn(w, g, 12 + i * bw + 6, 14, bw - 12, 120, label, fn, { active: !!act, size: 38 });
   });
-  txt(g, `Driving: ${describe(sel)}   |   ${app.status}`, 24, 190, 40, '#9fd0ff');
+  // The strip under the buttons is a handle: grab it to move the whole bar.
+  g.fillStyle = '#1b2029';
+  g.fillRect(0, 146, w.cw, w.ch - 146);
+  w.regions.push({ x: 0, y: 146, w: w.cw, h: w.ch - 146, grab: true, key: 'navgrab' });
+  g.fillStyle = '#5b6479';
+  for (let i = 0; i < 3; i++) { rrect(g, 24, 164 + i * 16, 44, 8, 4); g.fill(); }
+  txt(g, `Driving: ${describe(sel)}   |   ${app.status}`, 90, 200, 36, '#9fd0ff');
+  txt(g, app.pads > 0 ? 'PC mouse/keyboard: on' : 'PC mouse/keyboard: off', w.cw - 360, 198, 32, app.pads > 0 ? '#7fe08a' : '#7d8596', false, 'right');
+  btn(w, g, w.cw - 330, 152, 306, 60, 'Reset bar', () => resetNav(), { size: 32 });
 }
 
 function drawPuck(w, g) {
@@ -391,6 +798,7 @@ function closeWin(w) {
   if (app.selected === w) app.selected = null;
   if (app.grab && app.grab.win === w) app.grab = null;
   if (app.cursor.win === w) app.cursor.win = null;
+  if (app.textFocus && app.textFocus.win === w) app.textFocus = null;
   w.dispose();
   markAll();
 }
@@ -414,6 +822,7 @@ function faceMe(w) {
 
 function stepSheet(w, d) {
   w.sheetIdx = (w.sheetIdx + d + SHEETS.length) % SHEETS.length;
+  w.view = null;
   markAll();
 }
 
@@ -422,6 +831,1338 @@ function setNavHidden(h) {
   app.nav.group.visible = !h;
   app.puck.group.visible = h;
   setStatus(h ? 'Nav bar hidden. Click the = button (or press H) to bring it back.' : 'Nav bar shown.');
+}
+
+// ---------- nav bar placement ----------
+function saveNav() {
+  try { localStorage.setItem(NAV_KEY, JSON.stringify({ off: app.navOff.toArray(), width: app.nav.width })); } catch (e) { /* storage blocked */ }
+}
+
+function resetNav(quiet) {
+  app.navOff.fromArray(NAV_DEFAULT.off);
+  app.nav.width = NAV_DEFAULT.width;
+  app.nav.applySize();
+  if (quiet !== true) { saveNav(); setStatus('Nav bar put back in its default spot.'); }
+}
+
+function loadNav() {
+  try {
+    const d = JSON.parse(localStorage.getItem(NAV_KEY));
+    if (d && Array.isArray(d.off) && d.off.length === 3 && d.width > 0) {
+      app.navOff.fromArray(d.off);
+      app.nav.width = d.width;
+      app.nav.applySize();
+      return;
+    }
+  } catch (e) { /* fall through to default */ }
+  resetNav(true);
+}
+
+// Called when you let go of the bar: remember where it is relative to your head.
+function dropNav() {
+  const f = headFrame();
+  app.navOff.copy(app.nav.group.position).sub(f.pos).applyAxisAngle(UP, -f.yaw);
+  app.navOff.z = Math.min(app.navOff.z, -0.5);
+  app.navOff.y = THREE.MathUtils.clamp(app.navOff.y, -1, 0.6);
+  saveNav();
+  setStatus('Nav bar moved. It keeps this spot relative to you.');
+}
+
+// ---------- passthrough ----------
+function setPassthrough(on) {
+  const s = renderer.xr.getSession();
+  if (on && !(s && s.environmentBlendMode && s.environmentBlendMode !== 'opaque')) {
+    setStatus(s ? 'Passthrough is not available in this headset session.' : 'Passthrough only works inside the headset.');
+    return;
+  }
+  app.passthrough = on;
+  scene.background = on ? null : BG;
+  grid.visible = !on;
+  renderer.setClearColor(0x000000, on ? 0 : 1);
+  setStatus(on ? 'Passthrough on.' : 'Passthrough off.');
+}
+
+renderer.xr.addEventListener('sessionend', () => {
+  app.passthrough = false;
+  scene.background = BG;
+  grid.visible = true;
+  renderer.setClearColor(0x000000, 1);
+});
+
+// Enter button. Starts an AR session when the browser offers one (the Quest does),
+// because that is the only way to get passthrough; drawing an opaque background
+// makes it look exactly like VR until you turn passthrough on.
+async function setupEnterButton() {
+  const b = document.createElement('button');
+  b.style.cssText = 'padding:12px 22px;font:600 15px system-ui,sans-serif;border:1px solid #fff;border-radius:6px;background:rgba(0,0,0,.6);color:#fff;cursor:pointer';
+  document.getElementById('vrbtn').appendChild(b);
+  const xr = navigator.xr;
+  if (!xr) { b.textContent = 'WebXR not available'; b.disabled = true; return; }
+  const [ar, vr] = await Promise.all([
+    xr.isSessionSupported('immersive-ar').catch(() => false),
+    xr.isSessionSupported('immersive-vr').catch(() => false),
+  ]);
+  if (!ar && !vr) { b.textContent = 'VR not supported here'; b.disabled = true; return; }
+  let session = null;
+  const label = () => { b.textContent = session ? 'Exit VR' : 'Enter VR'; };
+  label();
+  b.onclick = async () => {
+    if (session) { session.end(); return; }
+    const init = { optionalFeatures: ['local-floor'] };
+    let s = null;
+    if (ar) { try { s = await xr.requestSession('immersive-ar', init); } catch (e) { s = null; } }
+    if (!s && vr) {
+      try { s = await xr.requestSession('immersive-vr', init); } catch (e) { setStatus(`Could not start VR: ${e.message}`); return; }
+    }
+    if (!s) return;
+    session = s;
+    s.addEventListener('end', () => { session = null; label(); });
+    await renderer.xr.setSession(s);
+    label();
+  };
+}
+setupEnterButton();
+
+// ---------- HammGrid calls ----------
+async function jfetch(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) {
+    let m = '';
+    try { m = (await r.json()).error; } catch (e) { /* not json */ }
+    throw new Error(m || `${r.status}`);
+  }
+  return r.json();
+}
+const hgApi = (method, path, body) => jfetch(`/hg${path}`, {
+  method,
+  headers: body ? { 'Content-Type': 'application/json' } : undefined,
+  body: body ? JSON.stringify(body) : undefined,
+});
+
+// ---------- per-sheet data: page size, scale, scale zones, take-off instances ----------
+const PANE_Y = TB + STRIP; // where the drawing area starts inside a drawing window
+const PANE_H = 2048;
+const BAR_Y = PANE_Y + PANE_H; // the take-off bar starts here
+const sheetData = new Map();
+const sdKey = (s) => (s.versionId ? `v${s.versionId}` : `s${s.number}`);
+
+function getSD(s) {
+  const k = sdKey(s);
+  let d = sheetData.get(k);
+  if (!d) {
+    d = { key: k, sheet: s, state: 'loading', W: 3072, H: 2048, rs: 1, feetPerInch: null, zones: [], instances: [] };
+    sheetData.set(k, d);
+    if (s.versionId) loadSD(d); else d.state = 'ready';
+  }
+  return d;
+}
+
+async function loadSD(d) {
+  const s = d.sheet;
+  const pid = dataState.project.id;
+  try {
+    const [size, rec] = await Promise.all([jfetch(`/vr/page-size/${s.versionId}`), hgApi('GET', `/projects/${pid}/sheets/${s.id}`)]);
+    d.rs = TK.renderScaleFor(size.w, size.h, !!rec.sheet.is_composite);
+    d.W = size.w * d.rs;
+    d.H = size.h * d.rs;
+    d.feetPerInch = rec.sheet.scale_feet_per_inch || null;
+    const [zr, ir] = await Promise.all([
+      hgApi('GET', `/projects/${pid}/sheets/${s.id}/scale-zones`).catch(() => ({ zones: [] })),
+      hgApi('GET', `/projects/${pid}/sheets/${s.id}/take-off-instances`).catch(() => ({ instances: [] })),
+    ]);
+    d.zones = zr.zones || [];
+    d.instances = ir.instances || [];
+    d.state = 'ready';
+  } catch (err) {
+    d.state = 'error';
+    setStatus(`Could not load ${s.number}: ${err.message}`);
+  }
+  markAll();
+}
+
+const winSD = (w) => getSD(SHEETS[w.sheetIdx]);
+const ctxFor = (d) => ({ renderScale: d.rs, feetPerInch: d.feetPerInch, zones: d.zones });
+
+async function setSheetScale(d, feetPerInch, w) {
+  try {
+    await hgApi('PATCH', `/projects/${dataState.project.id}/sheets/${d.sheet.id}`, { scale_feet_per_inch: feetPerInch });
+    d.feetPerInch = feetPerInch;
+    setStatus(`${d.sheet.number} scale set to ${TK.scaleLabel(feetPerInch)}.`);
+  } catch (err) {
+    setStatus(`Could not save the scale: ${err.message}`);
+  }
+  if (w) w.scaleMenu = false;
+  markAll();
+}
+
+// ---------- view: pan and zoom of the drawing inside a window ----------
+function fitSheetView(w, d) {
+  const fit = Math.min(w.cw / d.W, PANE_H / d.H) * 0.98;
+  w.view = { cx: d.W / 2, cy: d.H / 2, zoom: fit, fit };
+}
+
+const paneToSheet = (w, px, py) => ({ x: w.view.cx + (px - w.cw / 2) / w.view.zoom, y: w.view.cy + (py - PANE_H / 2) / w.view.zoom });
+const sheetToPane = (w, x, y) => ({ px: (x - w.view.cx) * w.view.zoom + w.cw / 2, py: (y - w.view.cy) * w.view.zoom + PANE_H / 2 });
+const uvToPane = (w, u, v) => ({ px: u * w.cw, py: (1 - v) * w.ch - PANE_Y });
+
+function clampView(w, d) {
+  const v = w.view;
+  v.zoom = THREE.MathUtils.clamp(v.zoom, v.fit * 0.4, v.fit * 14);
+  v.cx = THREE.MathUtils.clamp(v.cx, -d.W * 0.1, d.W * 1.1);
+  v.cy = THREE.MathUtils.clamp(v.cy, -d.H * 0.1, d.H * 1.1);
+  w.overDirty = true;
+}
+
+function zoomAt(w, factor) {
+  if (!w.view) return;
+  const c = app.cursor;
+  const { px, py } = c.win === w ? uvToPane(w, c.u, c.v) : { px: w.cw / 2, py: PANE_H / 2 };
+  const p = paneToSheet(w, px, py);
+  w.view.zoom *= factor;
+  clampView(w, winSD(w));
+  w.view.cx = p.x - (px - w.cw / 2) / w.view.zoom;
+  w.view.cy = p.y - (py - PANE_H / 2) / w.view.zoom;
+  clampView(w, winSD(w));
+}
+
+function startPan(w, src, wantSelect) {
+  if (!w.view) return;
+  const c = app.cursor;
+  const { px, py } = uvToPane(w, c.u, c.v);
+  const a = paneToSheet(w, px, py);
+  app.pan = { win: w, ax: a.x, ay: a.y, src, sx: px, sy: py, moved: !wantSelect, sel: !!wantSelect };
+}
+
+function endPan(src) {
+  const p = app.pan;
+  if (!p || (src && p.src !== src)) return;
+  app.pan = null;
+  if (p.sel && !p.moved) selectAt(p.win);
+}
+
+// The point you grabbed stays under the cursor, for a mouse or a controller ray alike.
+function updatePan() {
+  const p = app.pan;
+  const c = app.cursor;
+  if (!p || c.win !== p.win || !p.win.view) return;
+  const { px, py } = uvToPane(p.win, c.u, c.v);
+  if (!p.moved) { if (Math.hypot(px - p.sx, py - p.sy) < 16) return; p.moved = true; }
+  p.win.view.cx = p.ax - (px - p.win.cw / 2) / p.win.view.zoom;
+  p.win.view.cy = p.ay - (py - PANE_H / 2) / p.win.view.zoom;
+  clampView(p.win, winSD(p.win));
+}
+
+// ---------- the drawing area itself: base image on the GPU, take-offs on an overlay ----------
+const PANE_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+const PANE_FRAG = `
+uniform sampler2D uMap; uniform vec2 uRepeat; uniform vec2 uOffset; varying vec2 vUv;
+void main() {
+  vec2 t = vUv * uRepeat + uOffset;
+  if (t.x < 0.0 || t.x > 1.0 || t.y < 0.0 || t.y > 1.0) { gl_FragColor = vec4(0.09, 0.10, 0.13, 1.0); }
+  else { gl_FragColor = texture2D(uMap, t); }
+  #include <colorspace_fragment>
+}`;
+const OVER_W = 1536;
+const OVER_H = 1024;
+const baseTex = new Map();
+
+function ensurePane(w) {
+  if (w.pane) return;
+  w.pane = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.ShaderMaterial({ uniforms: { uMap: { value: null }, uRepeat: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() } }, vertexShader: PANE_VERT, fragmentShader: PANE_FRAG }),
+  );
+  w.pane.position.z = 0.0015;
+  w.overCanvas = document.createElement('canvas');
+  w.overCanvas.width = OVER_W;
+  w.overCanvas.height = OVER_H;
+  w.overTex = new THREE.CanvasTexture(w.overCanvas);
+  w.overTex.colorSpace = THREE.SRGBColorSpace;
+  w.over = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: w.overTex, transparent: true, depthWrite: false }));
+  w.over.position.z = 0.0025;
+  w.group.add(w.pane, w.over);
+  layoutPane(w);
+}
+
+function layoutPane(w) {
+  if (!w.pane) return;
+  const h = w.height;
+  const yc = h / 2 - ((PANE_Y + PANE_H / 2) / w.ch) * h;
+  for (const m of [w.pane, w.over]) {
+    m.scale.set(w.width, (h * PANE_H) / w.ch, 1);
+    m.position.y = yc;
+  }
+}
+
+function baseTexture(s, idx) {
+  const key = sdKey(s);
+  let t = baseTex.get(key);
+  if (t) return t;
+  const src = s.versionId ? hgImage(previewUrl(s)) : sheetCanvas(idx);
+  if (!src) return null;
+  t = new THREE.Texture(src);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = maxAniso;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  baseTex.set(key, t);
+  return t;
+}
+
+function updatePane(w, now) {
+  const show = w.kind === 'drawings' && w.mode === 'sheet' && !w.scaleMenu;
+  if (!show) { if (w.pane) { w.pane.visible = false; w.over.visible = false; } return; }
+  ensurePane(w);
+  const s = SHEETS[w.sheetIdx];
+  const d = getSD(s);
+  const key = sdKey(s);
+  if (w.viewKey !== key) { w.viewKey = key; w.view = null; }
+  const tex = d.state === 'ready' ? baseTexture(s, w.sheetIdx) : null;
+  if (!tex) { w.pane.visible = false; w.over.visible = false; return; }
+  if (!w.view) { fitSheetView(w, d); w.overDirty = true; }
+  if (w.gotoBox) { focusBox(w, d, w.gotoBox, w.floating ? 1.04 : 1.6, w.floating ? 14 : 5); w.gotoBox = null; }
+  w.pane.visible = true;
+  w.over.visible = true;
+  const v = w.view;
+  const pw = w.cw / v.zoom;
+  const ph = PANE_H / v.zoom;
+  const u = w.pane.material.uniforms;
+  u.uMap.value = tex;
+  u.uRepeat.value.set(pw / d.W, ph / d.H);
+  u.uOffset.value.set((v.cx - pw / 2) / d.W, 1 - (v.cy + ph / 2) / d.H);
+  if (w.overDirty && now - (w.overT || 0) > 40) { w.overDirty = false; w.overT = now; drawOverlay(w, d); }
+}
+
+function markOverlays() { app.wins.forEach((x) => { x.overDirty = true; }); }
+
+function cursorSheetPoint(w) {
+  const c = app.cursor;
+  if (c.win !== w || !w.view) return null;
+  const { px, py } = uvToPane(w, c.u, c.v);
+  return paneToSheet(w, px, py);
+}
+
+function drawMarker(c, shape, x, y, r) {
+  c.beginPath();
+  if (shape === 'circle') c.arc(x, y, r, 0, Math.PI * 2);
+  else if (shape === 'triangle') { c.moveTo(x, y - r); c.lineTo(x + r, y + r * 0.8); c.lineTo(x - r, y + r * 0.8); c.closePath(); }
+  else if (shape === 'diamond') { c.moveTo(x, y - r * 1.2); c.lineTo(x + r * 1.2, y); c.lineTo(x, y + r * 1.2); c.lineTo(x - r * 1.2, y); c.closePath(); }
+  else c.rect(x - r, y - r, r * 2, r * 2);
+  c.fill();
+  c.lineWidth = 1.5;
+  c.strokeStyle = '#fff';
+  c.stroke();
+}
+
+function drawOverlay(w, d) {
+  const c = w.overCanvas.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, OVER_W, OVER_H);
+  if (!w.view) { w.overTex.needsUpdate = true; return; }
+  const k = OVER_W / w.cw;
+  const P = (p) => { const q = sheetToPane(w, p.x, p.y); return [q.px * k, q.py * k]; };
+  const path = (pts, close) => { c.beginPath(); pts.forEach((p, i) => { const [x, y] = P(p); if (i) c.lineTo(x, y); else c.moveTo(x, y); }); if (close) c.closePath(); };
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  const tk = app.tk;
+  for (const f of flagsOn(d)) {
+    const gm = f.geometry;
+    const [x0, y0] = P({ x: gm.x * d.W, y: gm.y * d.H });
+    const [x1, y1] = P({ x: (gm.x + gm.w) * d.W, y: (gm.y + gm.h) * d.H });
+    c.save();
+    if (tk.flagSel === f.id) { c.strokeStyle = '#fff'; c.lineWidth = 9; c.strokeRect(x0, y0, x1 - x0, y1 - y0); }
+    c.strokeStyle = '#f97316';
+    c.fillStyle = 'rgba(249,115,22,0.25)';
+    c.lineWidth = 3;
+    c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    c.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    if (gm.description) { c.font = 'bold 22px Arial'; c.fillStyle = '#000'; c.fillText(gm.description.slice(0, 30), x0 + 7, y0 - 7); c.fillStyle = '#ffb066'; c.fillText(gm.description.slice(0, 30), x0 + 6, y0 - 8); }
+    c.restore();
+  }
+  for (const inst of d.instances) {
+    const g = inst.geometry;
+    if (!g || !g.points || !g.points.length || tk.hidden.has(inst.item_id)) continue;
+    const col = inst.item_color || '#ff00aa';
+    if (tk.sel && tk.sel.id === inst.id) {
+      c.save();
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 10;
+      c.globalAlpha = 0.9;
+      if (inst.item_type === 'count') { const [x, y] = P(g.points[0]); c.beginPath(); c.arc(x, y, 14, 0, Math.PI * 2); c.stroke(); }
+      else { path(g.points, inst.item_type === 'area'); c.stroke(); }
+      c.restore();
+    }
+    c.strokeStyle = col;
+    c.fillStyle = col;
+    if (inst.item_type === 'count') { const [x, y] = P(g.points[0]); drawMarker(c, inst.item_shape, x, y, 6); continue; }
+    c.lineWidth = 3;
+    if (inst.item_type === 'area') {
+      c.beginPath();
+      for (const ring of [g.points, ...(g.holes || [])]) ring.forEach((p, i) => { const [x, y] = P(p); if (i) c.lineTo(x, y); else c.moveTo(x, y); });
+      c.closePath();
+      c.globalAlpha = 0.3;
+      c.fill('evenodd');
+      c.globalAlpha = 1;
+      c.stroke();
+    } else { path(g.points, false); c.stroke(); }
+  }
+  // the trace in progress, with a rubber band to the cursor
+  const item = tk.armedId ? tk.byId.get(tk.armedId) : null;
+  const liveNow = item && app.cursor.win === w ? liveCursorPoint(w, item) : null;
+  if (item && tk.draftWin === w && tk.draft.length) {
+    c.strokeStyle = item.color;
+    c.fillStyle = item.color;
+    c.lineWidth = 3;
+    c.setLineDash([10, 7]);
+    const live = liveNow;
+    let pts = tk.draft;
+    if (live) {
+      if (tk.arc && tk.arc.through) pts = [...tk.draft, ...TK.arcPointsThrough(tk.draft[tk.draft.length - 1], tk.arc.through, live)];
+      else if (item.type === 'area' && tk.mode === 'box' && tk.draft.length === 1) pts = TK.boxCorners(tk.draft[0], live);
+      else pts = [...tk.draft, live];
+    }
+    path(pts, item.type === 'area' && pts.length > 2);
+    c.stroke();
+    c.setLineDash([]);
+    for (const p of tk.draft) { const [x, y] = P(p); c.beginPath(); c.arc(x, y, 5, 0, Math.PI * 2); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2; c.strokeStyle = item.color; c.stroke(); }
+    if (tk.arc && tk.arc.through) { const [x, y] = P(tk.arc.through); c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.fillStyle = '#ffd54f'; c.fill(); }
+    if (live && tk.draft.length) {
+      const ctx = ctxFor(d);
+      const last = tk.draft[tk.draft.length - 1];
+      if (d.feetPerInch) {
+        const len = TK.polylineLengthFeet(ctx, [last, live]);
+        const [x, y] = P(live);
+        c.font = '22px Arial';
+        c.fillStyle = '#000';
+        c.fillText(`${Math.round(len * 10) / 10} ft`, x + 14, y - 12);
+        c.fillStyle = '#fff';
+        c.fillText(`${Math.round(len * 10) / 10} ft`, x + 13, y - 13);
+      }
+    }
+  }
+  if (tk.boxStart && tk.boxStart.w === w) {
+    const cp = cursorSheetPoint(w);
+    if (cp) {
+      const [x0, y0] = P(tk.boxStart.pt);
+      const [x1, y1] = P(cp);
+      c.save();
+      c.setLineDash([12, 8]);
+      c.lineWidth = 4;
+      c.strokeStyle = tk.boxTool === 'pop' ? '#4fc3f7' : '#f97316';
+      c.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      c.restore();
+    }
+  }
+  if (item && tk.snapHit && liveNow && tk.snap) {
+    const [x, y] = P(tk.snapHit);
+    c.beginPath();
+    c.arc(x, y, 13, 0, Math.PI * 2);
+    c.strokeStyle = '#ffeb3b';
+    c.lineWidth = 4;
+    c.stroke();
+  }
+  // running quantity while tracing a new shape
+  if (item && liveNow && tk.draftWin === w && tk.draft.length && !tk.subInto && !tk.contInto && !(item.type === 'count') && d.feetPerInch) {
+    const ctx = ctxFor(d);
+    const pts = item.type === 'area' && tk.mode === 'box' && tk.draft.length === 1 ? TK.boxCorners(tk.draft[0], liveNow) : [...tk.draft, liveNow];
+    const q = item.type === 'area' ? TK.polygonAreaFeet(ctx, pts) : TK.polylineLengthFeet(ctx, pts);
+    const here = d.instances.filter((i) => i.item_id === item.id).reduce((a, i) => a + i.quantity, 0);
+    const label = `${item.name.slice(0, 18)}: ${fmtItemQty(item, here + q)}`;
+    c.font = 'bold 30px Arial';
+    const tw = c.measureText(label).width + 36;
+    c.fillStyle = 'rgba(16,19,26,0.85)';
+    rrect(c, 18, 18, tw, 54, 12);
+    c.fill();
+    c.fillStyle = item.color;
+    c.fillRect(28, 30, 10, 30);
+    c.fillStyle = '#fff';
+    c.fillText(label, 48, 54);
+  }
+  w.overTex.needsUpdate = true;
+}
+
+// ---------- formulas (HammGrid's own engine, so VR quantities match the PC) ----------
+const FX = globalThis.TakeoffFormula;
+
+function itemProps(item) {
+  try {
+    const p = typeof item.properties === 'string' ? JSON.parse(item.properties) : item.properties;
+    return Array.isArray(p) ? p : [];
+  } catch (e) { return []; }
+}
+
+function rawQty(type, v) {
+  if (type === 'area') return `${Math.round(v).toLocaleString()} SF`;
+  if (type === 'count') return `${Math.round(v)}`;
+  return `${v.toFixed(1)} ft`;
+}
+
+// Same display rule as HammGrid: a formula's output is the headline, the raw take-off in brackets.
+function fmtItemQty(item, raw) {
+  if (item.formula && FX) {
+    try {
+      const props = itemProps(item);
+      const r = FX.evaluateFormula(FX.normalizeFormula(item.formula, props), FX.propertyVariables(props, raw));
+      if (r.ok) {
+        const f = r.value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+        return `${item.output_label ? `${f} ${item.output_label}` : f} (${rawQty(item.type, raw)})`;
+      }
+    } catch (e) { /* fall through to the raw number */ }
+  }
+  return rawQty(item.type, raw);
+}
+
+// ---------- geometry helpers ----------
+function distSeg(p, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  let t = l2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function inPoly(p, pts) {
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i];
+    const b = pts[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}
+
+// The shape under a sheet point (the one drawn last wins), ignoring hidden items.
+function hitInstance(w, d, pt) {
+  const tol = 22 / w.view.zoom;
+  let best = null;
+  for (const inst of d.instances) {
+    if (app.tk.hidden.has(inst.item_id)) continue;
+    const pts = inst.geometry && inst.geometry.points;
+    if (!pts || !pts.length) continue;
+    let hit = false;
+    if (inst.item_type === 'count') hit = Math.hypot(pt.x - pts[0].x, pt.y - pts[0].y) < tol * 1.2;
+    else if (inst.item_type === 'area') hit = inPoly(pt, pts) || pts.some((p, i) => distSeg(pt, p, pts[(i + 1) % pts.length]) < tol);
+    else hit = pts.some((p, i) => i && distSeg(pt, pts[i - 1], p) < tol);
+    if (hit) best = inst;
+  }
+  return best;
+}
+
+// Snap to points: pull the cursor onto a nearby existing point (this trace's, or any placed shape's).
+function snapToPoints(w, d, pt) {
+  if (!app.tk.snap) return { pt, snapped: false };
+  const tol = 26 / w.view.zoom;
+  let best = null;
+  let bd = tol;
+  const cand = [...app.tk.draft];
+  for (const inst of d.instances) {
+    if (app.tk.hidden.has(inst.item_id)) continue;
+    const g = inst.geometry;
+    if (g && g.points) cand.push(...g.points);
+  }
+  for (const p of cand) {
+    const dd = Math.hypot(p.x - pt.x, p.y - pt.y);
+    if (dd < bd) { bd = dd; best = p; }
+  }
+  return best ? { pt: { x: best.x, y: best.y }, snapped: true } : { pt, snapped: false };
+}
+
+// Where the next point lands: Lock axes (or Shift) snaps to 45 degrees, Snap to points pulls onto points.
+function resolvePoint(w, item, raw) {
+  const tk = app.tk;
+  const last = tk.draft[tk.draft.length - 1];
+  const wants = tk.axisLock ? !app.mods.shift : app.mods.shift;
+  const boxy = item.type === 'area' && tk.mode === 'box';
+  let pt = raw;
+  if (wants && last && !boxy && !(tk.arc && tk.arc.through)) pt = TK.snapToAngle(last, pt);
+  const s = snapToPoints(w, winSD(w), pt);
+  tk.snapHit = s.snapped ? s.pt : null;
+  return s.pt;
+}
+
+function liveCursorPoint(w, item) {
+  const p = cursorSheetPoint(w);
+  return p ? resolvePoint(w, item, p) : null;
+}
+
+// "12"" / "1'-3"" / "3'" / a bare number (inches) -> feet, or null.
+function parseLen(str) {
+  const s = String(str || '').trim().replace(/[\u201C\u201D\u2033]/g, '"').replace(/[\u2018\u2019\u2032]/g, "'");
+  if (!s) return null;
+  let m = s.match(/^(\d+(?:\.\d+)?)\s*'\s*-?\s*(?:(\d+(?:\.\d+)?)\s*"?)?$/);
+  if (m) return Number(m[1]) + (m[2] ? Number(m[2]) / 12 : 0);
+  m = s.match(/^(\d+(?:\.\d+)?)\s*"?$/);
+  if (m) return Number(m[1]) / 12;
+  return null;
+}
+
+// Counts along a drawn line at a fixed spacing.
+function spacedPoints(d, pts, spacingFt, ends) {
+  const pxPerFt = (d.rs * 72) / d.feetPerInch;
+  const step = spacingFt * pxPerFt;
+  const seg = [];
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    seg.push({ a: pts[i - 1], b: pts[i], l, s: total });
+    total += l;
+  }
+  const at = (t) => {
+    for (let i = 0; i < seg.length; i++) {
+      const sg = seg[i];
+      if (t <= sg.s + sg.l || i === seg.length - 1) {
+        const f = sg.l ? (t - sg.s) / sg.l : 0;
+        return { x: sg.a.x + (sg.b.x - sg.a.x) * f, y: sg.a.y + (sg.b.y - sg.a.y) * f };
+      }
+    }
+    return pts[0];
+  };
+  const out = [];
+  if (!(step > 0) || !(total > 0)) return out;
+  if (ends) {
+    for (let t = 0; t <= total + 1e-6 && out.length < 500; t += step) out.push(at(t));
+    if (total - (out.length - 1) * step > step * 0.25) out.push(at(total));
+  } else {
+    const n = Math.max(1, Math.min(500, Math.round(total / step)));
+    for (let i = 0; i < n; i++) out.push(at((total / n) * (i + 0.5)));
+  }
+  return out;
+}
+
+// ---------- take-off items ----------
+const tkPid = () => dataState.project.id;
+
+async function loadItems() {
+  const { items } = await hgApi('GET', `/projects/${tkPid()}/take-off-items`);
+  app.tk.items = items;
+  app.tk.byId = new Map(items.map((i) => [i.id, i]));
+  markAll();
+}
+
+function pinSet(d) {
+  let s = app.tk.pinned.get(d.key);
+  if (!s) { s = new Set(); app.tk.pinned.set(d.key, s); }
+  return s;
+}
+
+function openForm(w, type, item) {
+  w.tmode = 'new';
+  w.editId = item ? item.id : null;
+  w.newType = item ? item.type : type || 'area';
+  w.newName = item ? item.name : '';
+  w.newColor = item ? item.color : TK.nextColor(app.tk.items.length);
+  w.newShape = item && item.shape ? item.shape : 'square';
+  w.newFormula = item ? item.formula || '' : '';
+  w.newLabel = item ? item.output_label || '' : '';
+  const props = item ? itemProps(item) : [];
+  for (let i = 0; i < 4; i++) {
+    const p = props[i];
+    w[`pn${i}`] = p ? p.name : '';
+    w[`pv${i}`] = p ? (p.expr ? p.expr : String(p.value)) : '';
+  }
+  w.extraProps = props.slice(4);
+  w.advanced = !!(item && (item.formula || props.length));
+  w.dirty = true;
+  select(w);
+}
+
+function editItem(item) {
+  let tw = app.wins.find((x) => x.kind === 'takeoffs');
+  if (!tw) { tw = addWin('takeoffs'); placeAround(tw, headFrame(), 60, 1.4, headFrame().pos.y); }
+  openForm(tw, null, item);
+  markAll();
+}
+
+async function submitItem(w) {
+  const name = w.newName.trim();
+  if (!name) { setStatus('Type a name first.'); return; }
+  const props = [];
+  for (let i = 0; i < 4; i++) {
+    const pn = (w[`pn${i}`] || '').trim();
+    const pv = (w[`pv${i}`] || '').trim();
+    if (!pn && !pv) continue;
+    if (!pn || !pv) { setStatus('Each property needs a name and a value.'); return; }
+    props.push(/^-?\d*\.?\d+$/.test(pv) ? { name: pn, value: Number(pv) } : { name: pn, value: null, expr: pv });
+  }
+  props.push(...(w.extraProps || []));
+  const body = { name, color: w.newColor, properties: props, formula: w.newFormula.trim(), output_label: w.newLabel.trim() };
+  const editing = !!w.editId;
+  try {
+    let id = w.editId;
+    if (editing) await hgApi('PATCH', `/projects/${tkPid()}/take-off-items/${id}`, body);
+    else {
+      const r = await hgApi('POST', `/projects/${tkPid()}/take-off-items`, { ...body, type: w.newType, shape: w.newType === 'count' ? w.newShape : undefined });
+      id = r.item.id;
+    }
+    await loadItems();
+    w.tmode = 'list';
+    w.editId = null;
+    w.newName = '';
+    const a = activeWin();
+    if (a) pinSet(winSD(a)).add(id);
+    if (editing) { setStatus(`Saved ${name}.`); markOverlays(); } else armItem(id);
+  } catch (err) {
+    setStatus(`Could not save the item: ${err.message}`);
+  }
+}
+
+async function loadTemplates(w) {
+  try { w.templates = (await hgApi('GET', '/take-off-templates')).templates || []; } catch (err) { w.templates = []; setStatus(`Could not load templates: ${err.message}`); }
+  w.dirty = true;
+}
+
+async function itemFromTemplate(w, t) {
+  try {
+    const r = await hgApi('POST', `/projects/${tkPid()}/take-off-items`, {
+      name: t.name, type: t.type, color: t.color, shape: t.type === 'count' ? t.shape || 'square' : undefined,
+      properties: itemProps(t), formula: t.formula || '', output_label: t.output_label || '',
+    });
+    await loadItems();
+    const a = activeWin();
+    if (a) pinSet(winSD(a)).add(r.item.id);
+    w.tmode = 'list';
+    armItem(r.item.id);
+  } catch (err) {
+    setStatus(`Could not use that template: ${err.message}`);
+  }
+}
+
+function pullExisting(w, item) {
+  const a = activeWin();
+  if (a) pinSet(winSD(a)).add(item.id);
+  app.tk.selItemId = item.id;
+  w.tmode = 'list';
+  w.dirty = true;
+  markAll();
+}
+
+function toggleHide(id) {
+  const h = app.tk.hidden;
+  if (h.has(id)) h.delete(id); else h.add(id);
+  markAll();
+  markOverlays();
+}
+
+function askRemove(item, d) {
+  const n = d.instances.filter((i) => i.item_id === item.id).length;
+  app.tk.confirm = { text: `Remove ${n} "${item.name.slice(0, 16)}" from this sheet?`, fn: () => removeFromSheet(item, d) };
+  markAll();
+}
+
+async function removeFromSheet(item, d) {
+  try {
+    await hgApi('DELETE', `/projects/${tkPid()}/sheets/${d.sheet.id}/take-off-instances?item_id=${item.id}`);
+    d.instances = d.instances.filter((i) => i.item_id !== item.id);
+    pinSet(d).delete(item.id);
+    if (app.tk.armedId === item.id) stopTakeoff();
+    app.tk.sel = null;
+    app.tk.selItemId = null;
+    setStatus(`Removed ${item.name} from this sheet.`);
+    loadItems().catch(() => {});
+  } catch (err) { setStatus(`Could not remove: ${err.message}`); }
+  markAll();
+  markOverlays();
+}
+
+function askDelete(item) {
+  app.tk.confirm = { text: `Delete "${item.name.slice(0, 16)}" from the whole project? Cannot be undone.`, fn: () => deleteItem(item) };
+  markAll();
+}
+
+async function deleteItem(item) {
+  try {
+    await hgApi('DELETE', `/projects/${tkPid()}/take-off-items/${item.id}`);
+    for (const d of sheetData.values()) d.instances = d.instances.filter((i) => i.item_id !== item.id);
+    if (app.tk.armedId === item.id) stopTakeoff();
+    app.tk.sel = null;
+    app.tk.selItemId = null;
+    app.tk.undo = [];
+    app.tk.redo = [];
+    setStatus(`Deleted ${item.name}.`);
+    await loadItems();
+  } catch (err) { setStatus(`Could not delete: ${err.message}`); }
+  markAll();
+  markOverlays();
+}
+
+// ---------- arming, tracing, undo ----------
+function armRaw(id) {
+  const tk = app.tk;
+  commitIfValid();
+  tk.armedId = id;
+  tk.selItemId = null;
+  tk.sel = null;
+  tk.draft = [];
+  tk.arc = null;
+  tk.draftWin = null;
+  tk.mode = 'points';
+  tk.subInto = null;
+  tk.contInto = null;
+  tk.confirm = null;
+  tk.boxTool = null;
+  tk.boxStart = null;
+}
+
+function armItem(id) {
+  const tk = app.tk;
+  if (tk.armedId === id) { stopTakeoff(); return; }
+  armRaw(id);
+  const it = tk.byId.get(id);
+  const hint = { count: 'click each one (Spaced line places them along a line).', linear: 'two clicks, A for an arc.', perimeter: 'click points, Enter to finish, A for an arc.', area: 'click points, Enter to finish, A arc, B box.' }[it.type];
+  setStatus(`Started ${it.name}: ${hint}`);
+  markAll();
+  markOverlays();
+}
+
+function commitIfValid() {
+  const tk = app.tk;
+  const it = tk.armedId ? tk.byId.get(tk.armedId) : null;
+  if (it) {
+    const need = tk.subInto || it.type === 'area' ? 3 : 2;
+    const fresh = tk.contInto ? tk.draft.length > tk.contSeed : true;
+    if ((it.type !== 'count' || tk.spaced) && tk.draft.length >= need && fresh) finishDraft();
+  }
+  tk.draft = [];
+  tk.arc = null;
+}
+
+function stopTakeoff() {
+  commitIfValid();
+  const tk = app.tk;
+  tk.armedId = null;
+  tk.draftWin = null;
+  tk.subInto = null;
+  tk.contInto = null;
+  setStatus('Stopped.');
+  markAll();
+  markOverlays();
+}
+
+function cancelTrace() {
+  const tk = app.tk;
+  if (tk.arc) { tk.arc = null; markOverlays(); return; }
+  if (tk.draft.length) { tk.draft = []; tk.contInto = null; markOverlays(); return; }
+  if (tk.armedId) { tk.armedId = null; tk.subInto = null; tk.contInto = null; setStatus('Stopped.'); markAll(); markOverlays(); }
+}
+
+function startArc() {
+  const tk = app.tk;
+  const it = tk.armedId ? tk.byId.get(tk.armedId) : null;
+  if (!it || it.type === 'count' || !tk.draft.length) { setStatus('Place a first point, then press Arc.'); return; }
+  if (it.type === 'area' && tk.mode === 'box') return;
+  tk.arc = { through: null };
+  setStatus('Arc: click a point on the curve, then click where it ends.');
+  markAll();
+}
+
+// Backspace / the Undo button: one step back in the trace, else undo the last change.
+function undoStep() {
+  const tk = app.tk;
+  if (tk.arc) { if (tk.arc.through) tk.arc.through = null; else tk.arc = null; markAll(); markOverlays(); return; }
+  if (tk.draft.length > (tk.contInto ? tk.contSeed : 0)) { tk.draft.pop(); markOverlays(); return; }
+  undoLast();
+}
+
+const joinInst = (inst, item) => ({ ...inst, item_name: item.name, item_color: item.color, item_type: item.type, item_shape: item.shape });
+
+function pushUndo(entry) { app.tk.undo.push(entry); app.tk.redo = []; }
+
+function placedEntry(d, ids) {
+  return {
+    undo: async () => { for (const id of ids) await hgApi('DELETE', `/take-off-instances/${id}`); d.instances = d.instances.filter((i) => !ids.includes(i.id)); },
+    redo: async () => {
+      for (const id of ids) {
+        const r = await hgApi('POST', `/take-off-instances/${id}/restore`);
+        d.instances.push(joinInst(r.instance, app.tk.byId.get(r.instance.item_id) || {}));
+      }
+    },
+  };
+}
+
+function deletedEntry(d, id) { const e = placedEntry(d, [id]); return { undo: e.redo, redo: e.undo }; }
+
+async function setGeom(inst, g) {
+  await hgApi('PATCH', `/take-off-instances/${inst.id}`, { geometry: g.geometry, quantity: g.quantity, perimeter: g.perimeter });
+  inst.geometry = g.geometry;
+  inst.quantity = g.quantity;
+  inst.perimeter = g.perimeter;
+}
+
+async function runHistory(from, to, verb) {
+  const tk = app.tk;
+  const e = tk[from].pop();
+  if (!e) { setStatus(`Nothing to ${verb}.`); return; }
+  try {
+    await (from === 'undo' ? e.undo() : e.redo());
+    tk[to].push(e);
+    tk.sel = null;
+    setStatus(`${verb[0].toUpperCase()}${verb.slice(1)} done.`);
+    loadItems().catch(() => {});
+  } catch (err) {
+    setStatus(`Could not ${verb}: ${err.message}`);
+  }
+  markAll();
+  markOverlays();
+}
+const undoLast = () => runHistory('undo', 'redo', 'undo');
+const redoLast = () => runHistory('redo', 'undo', 'redo');
+
+async function postInstance(d, item, geometry, quantity, perimeter, batch) {
+  try {
+    const { instance } = await hgApi('POST', `/projects/${tkPid()}/sheets/${d.sheet.id}/take-off-instances`, {
+      item_id: item.id, geometry, quantity, perimeter,
+    });
+    d.instances.push(joinInst({ ...instance, geometry }, item));
+    if (!batch) {
+      pushUndo(placedEntry(d, [instance.id]));
+      setStatus(`Placed ${fmtItemQty(item, quantity)} of ${item.name}.`);
+      loadItems().catch(() => {});
+    }
+    markOverlays();
+    return instance;
+  } catch (err) {
+    setStatus(`Could not save: ${err.message}`);
+    return null;
+  }
+}
+
+async function patchShape(d, inst, geometry, quantity, perimeter, msg) {
+  const prev = { geometry: inst.geometry, quantity: inst.quantity, perimeter: inst.perimeter };
+  const next = { geometry, quantity, perimeter };
+  try {
+    await setGeom(inst, next);
+    pushUndo({ undo: () => setGeom(inst, prev), redo: () => setGeom(inst, next) });
+    setStatus(msg);
+    loadItems().catch(() => {});
+  } catch (err) { setStatus(`Could not save: ${err.message}`); }
+  markAll();
+  markOverlays();
+}
+
+async function placeSpaced(w, d, item, pts) {
+  const sp = parseLen(w.spacing);
+  const ids = [];
+  const pos = spacedPoints(d, pts, sp, app.tk.spacedEnds);
+  for (const p of pos) {
+    const inst = await postInstance(d, item, { points: [p] }, 1, null, true);
+    if (inst) ids.push(inst.id);
+  }
+  if (ids.length) {
+    pushUndo(placedEntry(d, ids));
+    setStatus(`Placed ${ids.length} ${item.name} along the line.`);
+    loadItems().catch(() => {});
+  }
+  markAll();
+  markOverlays();
+}
+
+function finishDraft() {
+  const tk = app.tk;
+  const w = tk.draftWin;
+  const item = tk.armedId ? tk.byId.get(tk.armedId) : null;
+  if (!w || !item || !tk.draft.length) return;
+  const pts = tk.draft;
+  const d = winSD(w);
+  const ctx = ctxFor(d);
+  const spaced = item.type === 'count' && tk.spaced;
+  const need = tk.subInto || item.type === 'area' ? 3 : 2;
+  if (pts.length < need) { setStatus('Not enough points yet.'); return; }
+  if (spaced && !(parseLen(w.spacing) > 0)) { setStatus('Type a spacing first (12" or 1\'-3").'); return; }
+  tk.draft = [];
+  tk.arc = null;
+  if (tk.subInto) {
+    const inst = d.instances.find((i) => i.id === tk.subInto);
+    if (!inst) { tk.subInto = null; return; }
+    const holes = [...(inst.geometry.holes || []), pts];
+    const qty = TK.netAreaFeet(ctx, inst.geometry.points, holes);
+    patchShape(d, inst, { points: inst.geometry.points, holes }, qty > 0 ? qty : inst.quantity, inst.perimeter, 'Subtracted that area.');
+    return;
+  }
+  if (tk.contInto) {
+    const inst = d.instances.find((i) => i.id === tk.contInto);
+    tk.contInto = null;
+    if (!inst) return;
+    const holes = inst.geometry.holes;
+    const geom = holes && holes.length ? { points: pts, holes } : { points: pts };
+    const qty = item.type === 'area' ? TK.netAreaFeet(ctx, pts, holes || []) : TK.polylineLengthFeet(ctx, pts);
+    const per = item.type === 'area' ? TK.polygonPerimeterFeet(ctx, pts) : inst.perimeter;
+    patchShape(d, inst, geom, qty, per, 'Extended that shape.');
+    return;
+  }
+  if (spaced) { placeSpaced(w, d, item, pts); return; }
+  let quantity;
+  let perimeter = null;
+  if (item.type === 'area') { quantity = TK.netAreaFeet(ctx, pts, []); perimeter = TK.polygonPerimeterFeet(ctx, pts); } else quantity = TK.polylineLengthFeet(ctx, pts);
+  if (!(quantity > 0)) { setStatus('That has no size, dropped.'); markOverlays(); return; }
+  postInstance(d, item, { points: pts }, quantity, perimeter);
+  markOverlays();
+}
+
+// A click inside the drawing area while an item is started.
+function paneClick(w) {
+  const tk = app.tk;
+  if (tk.boxTool) { boxClick(w); return; }
+  const item = tk.armedId ? tk.byId.get(tk.armedId) : null;
+  const d = winSD(w);
+  if (!item || d.state !== 'ready' || !w.view) return;
+  if (!d.feetPerInch) { w.scaleMenu = true; w.dirty = true; setStatus('Pick this sheet\'s scale first.'); return; }
+  if (tk.draft.length && tk.draftWin !== w) { setStatus('Finish or cancel the trace on the other drawing first (Esc).'); return; }
+  const raw = cursorSheetPoint(w);
+  if (!raw) return;
+  const pt = resolvePoint(w, item, raw);
+  const last = tk.draft[tk.draft.length - 1];
+  if (item.type === 'count' && !tk.spaced) {
+    postInstance(d, item, { points: [pt] }, 1, null);
+    return;
+  }
+  tk.draftWin = w;
+  if (item.type === 'count') { // spaced line: two clicks, or keep clicking when Continuous is on
+    tk.draft.push(pt);
+    markOverlays();
+    if (!tk.spacedCont && tk.draft.length === 2) finishDraft();
+    return;
+  }
+  if (tk.arc) {
+    if (!tk.arc.through) { tk.arc.through = pt; markOverlays(); return; }
+    const arc = TK.arcPointsThrough(last, tk.arc.through, pt);
+    tk.arc = null;
+    tk.draft.push(...arc);
+    markOverlays();
+    if (item.type === 'linear' && !tk.contInto) finishDraft();
+    return;
+  }
+  if (item.type === 'area' && tk.mode === 'box') {
+    if (!tk.draft.length) { tk.draft = [pt]; markOverlays(); return; }
+    tk.draft = TK.boxCorners(tk.draft[0], pt);
+    finishDraft();
+    return;
+  }
+  if (item.type === 'linear' && !tk.contInto) {
+    tk.draft.push(pt);
+    markOverlays();
+    if (tk.draft.length === 2) finishDraft();
+    return;
+  }
+  // perimeter, area and continued shapes: clicking back on the last point (or double-clicking) finishes
+  const now = performance.now();
+  if (tk.draft.length >= (item.type === 'area' ? 3 : 2) && (!tk.contInto || tk.draft.length > tk.contSeed)) {
+    const near = Math.hypot(pt.x - last.x, pt.y - last.y) < 16 / w.view.zoom;
+    const dbl = now - tk.lastClick < 400 && Math.hypot(pt.x - last.x, pt.y - last.y) < 80 / w.view.zoom;
+    if (near || dbl) { finishDraft(); return; }
+  }
+  tk.lastClick = now;
+  tk.draft.push(pt);
+  markOverlays();
+}
+
+// ---------- selecting shapes: continue, subtract, delete ----------
+function selectAt(w) {
+  const d = winSD(w);
+  const pt = cursorSheetPoint(w);
+  if (!pt || !w.view) return;
+  const inst = hitInstance(w, d, pt);
+  app.tk.sel = inst ? { id: inst.id, d, w } : null;
+  if (inst) app.tk.selItemId = null;
+  else {
+    const fl = hitFlag(d, pt);
+    if (fl) { openFlagForm(findFlagsWin(), fl); setStatus('Flag selected. Edit it in the Flags window.'); } else app.tk.flagSel = null;
+  }
+  markAll();
+  markOverlays();
+}
+
+function selectedShape() {
+  const s = app.tk.sel;
+  if (!s) return null;
+  const inst = s.d.instances.find((i) => i.id === s.id);
+  return inst ? { inst, d: s.d, w: s.w } : null;
+}
+
+function startContinue() {
+  const s = selectedShape();
+  if (!s || s.inst.item_type === 'count') return;
+  armRaw(s.inst.item_id);
+  const tk = app.tk;
+  tk.contInto = s.inst.id;
+  tk.draft = s.inst.geometry.points.map((p) => ({ ...p }));
+  tk.contSeed = tk.draft.length;
+  tk.draftWin = s.w;
+  setStatus('Continuing: click more points, Enter to finish.');
+  markAll();
+  markOverlays();
+}
+
+function startSubtract() {
+  const s = selectedShape();
+  if (!s || s.inst.item_type !== 'area') return;
+  armRaw(s.inst.item_id);
+  const tk = app.tk;
+  tk.subInto = s.inst.id;
+  tk.draftWin = s.w;
+  setStatus('Subtracting: trace the opening (B for a box), Enter to finish, Stop when done.');
+  markAll();
+  markOverlays();
+}
+
+async function deleteSel() {
+  const s = selectedShape();
+  if (!s) return;
+  try {
+    await hgApi('DELETE', `/take-off-instances/${s.inst.id}`);
+    s.d.instances = s.d.instances.filter((i) => i.id !== s.inst.id);
+    pushUndo(deletedEntry(s.d, s.inst.id));
+    app.tk.sel = null;
+    setStatus('Deleted that shape (Ctrl+Z brings it back).');
+    loadItems().catch(() => {});
+  } catch (err) { setStatus(`Could not delete: ${err.message}`); }
+  markAll();
+  markOverlays();
+}
+
+// Take-off keys: Enter finish, Esc cancel, Backspace step back, A arc, B/P box or points,
+// Ctrl+Z undo, Ctrl+Y redo, Delete removes the selected shape.
+function takeoffKey(e) {
+  const tk = app.tk;
+  if (dataState.mode !== 'real') return false;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (e.ctrlKey && k === 'z' && !e.shiftKey) { undoLast(); return true; }
+  if (e.ctrlKey && (k === 'y' || (k === 'z' && e.shiftKey))) { redoLast(); return true; }
+  if (k === 'Delete' && tk.sel && !tk.armedId) { deleteSel(); return true; }
+  if (k === 'Escape' && !tk.armedId && (tk.sel || tk.selItemId || tk.confirm)) { tk.sel = null; tk.selItemId = null; tk.confirm = null; markAll(); markOverlays(); return true; }
+  if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (k === 'f') { setBoxTool('flag'); return true; }
+    if (k === 'p' && !tk.armedId && app.cursor.win && app.cursor.win.kind === 'drawings' && app.cursor.paneMode) { setBoxTool('pop'); return true; }
+    if (k === 'Escape' && tk.boxTool) { tk.boxTool = null; tk.boxStart = null; setStatus('Stopped.'); markAll(); markOverlays(); return true; }
+  }
+  if (!tk.armedId) return false;
+  const it = tk.byId.get(tk.armedId);
+  if (e.ctrlKey || e.altKey || e.metaKey) return false;
+  switch (k) {
+    case 'Enter': finishDraft(); return true;
+    case 'Escape': cancelTrace(); return true;
+    case 'Backspace': undoStep(); return true;
+    case 'a': startArc(); return true;
+    case 'b': if (it.type === 'area') { tk.mode = 'box'; tk.draft = []; markAll(); markOverlays(); return true; } return false;
+    case 'p': if (it.type === 'area') { tk.mode = 'points'; tk.draft = []; markAll(); markOverlays(); return true; } return false;
+    default: return false;
+  }
+}
+
+function focusField(w, field) {
+  app.textFocus = { win: w, field };
+  w.dirty = true;
+  setStatus('Typing. Enter or Esc to finish.');
+}
+
+// ---------- box tools: Flag and Pop out (floating pane) ----------
+function setBoxTool(name) {
+  const tk = app.tk;
+  if (tk.boxTool === name) name = null;
+  if (name && tk.armedId) stopTakeoff();
+  tk.boxTool = name;
+  tk.boxStart = null;
+  tk.sel = null;
+  setStatus(name === 'flag' ? 'Flag: click one corner, then the opposite corner (Esc cancels).' : name === 'pop' ? 'Pop out: click one corner, then the opposite corner of the part to float (Esc cancels).' : 'Stopped.');
+  markAll();
+  markOverlays();
+}
+
+function boxClick(w) {
+  const tk = app.tk;
+  const d = winSD(w);
+  if (d.state !== 'ready' || !w.view) return;
+  const pt = cursorSheetPoint(w);
+  if (!pt) return;
+  if (!tk.boxStart || tk.boxStart.w !== w) { tk.boxStart = { w, pt }; setStatus('Now click the opposite corner.'); markOverlays(); return; }
+  const a = tk.boxStart.pt;
+  tk.boxStart = null;
+  const bw = Math.abs(pt.x - a.x);
+  const bh = Math.abs(pt.y - a.y);
+  if (bw < 20 || bh < 20) { setStatus('Too small, dropped.'); markOverlays(); return; }
+  const box = { x: Math.min(a.x, pt.x) / d.W, y: Math.min(a.y, pt.y) / d.H, w: bw / d.W, h: bh / d.H };
+  const tool = tk.boxTool;
+  tk.boxTool = null;
+  markAll();
+  markOverlays();
+  if (tool === 'pop') popOut(w, box); else createFlag(w, d, box);
+}
+
+// Fit a box (fractions of the sheet) into a drawing window's view.
+function focusBox(w, d, b, pad, maxMul) {
+  const bw = Math.max(b.w * d.W, 1);
+  const bh = Math.max(b.h * d.H, 1);
+  const fit = Math.min(w.cw / d.W, PANE_H / d.H) * 0.98;
+  const zoom = Math.min(Math.min(w.cw / (bw * pad), PANE_H / (bh * pad)), fit * maxMul);
+  w.view = { cx: (b.x + b.w / 2) * d.W, cy: (b.y + b.h / 2) * d.H, zoom, fit };
+  w.overDirty = true;
+}
+
+function popOut(w, box) {
+  const d = winSD(w);
+  const n = app.wins.filter((x) => x.floating).length;
+  const nw = addWin('drawings', { sheet: w.sheetIdx, width: 1.2 });
+  nw.floating = true;
+  nw.label = `${d.sheet.number} detail ${n + 1}`;
+  nw.box = box;
+  nw.gotoBox = box;
+  const f = headFrame();
+  placeAround(nw, f, 38 - 16 * (n % 5), 1.5, f.pos.y + 0.05);
+  setStatus(`Popped out ${nw.label}. It has its own pan and zoom, and you can take off in it.`);
+  markAll();
+}
+
+// ---------- flags ----------
+async function loadFlags() {
+  try { app.tk.flags = (await hgApi('GET', `/projects/${tkPid()}/flags`)).flags || []; } catch (err) { app.tk.flags = []; }
+  markAll();
+  markOverlays();
+}
+
+const flagsOn = (d) => app.tk.flags.filter((f) => f.type === 'flag' && f.target_sheet_id === d.sheet.id);
+
+function hitFlag(d, pt) {
+  let best = null;
+  for (const f of flagsOn(d)) {
+    const g = f.geometry;
+    if (pt.x >= g.x * d.W && pt.x <= (g.x + g.w) * d.W && pt.y >= g.y * d.H && pt.y <= (g.y + g.h) * d.H) best = f;
+  }
+  return best;
+}
+
+async function createFlag(w, d, box) {
+  try {
+    const r = await hgApi('POST', `/sheets/${d.sheet.id}/markups`, { type: 'flag', geometry: { ...box, description: '', comment: '', tags: [] }, style: { color: '#f97316', strokeWidth: 2 } });
+    await loadFlags();
+    const f = app.tk.flags.find((x) => x.id === r.markup.id);
+    setStatus('Flag placed. Add a description in the Flags window.');
+    if (f) openFlagForm(findFlagsWin(), f);
+  } catch (err) { setStatus(`Could not place the flag: ${err.message}`); }
+}
+
+function findFlagsWin() {
+  let fw = app.wins.find((x) => x.kind === 'flags');
+  if (!fw) { fw = addWin('flags'); const f = headFrame(); placeAround(fw, f, -62, 1.4, f.pos.y); }
+  return fw;
+}
+
+function openFlagForm(fw, f) {
+  fw.tmode = 'flagform';
+  fw.fid = f.id;
+  fw.fdesc = f.geometry.description || '';
+  fw.fcomment = f.geometry.comment || '';
+  fw.ftags = (f.geometry.tags || []).join(', ');
+  fw.fconfirm = false;
+  app.tk.flagSel = f.id;
+  fw.dirty = true;
+  markOverlays();
+}
+
+async function saveFlag(fw) {
+  const f = app.tk.flags.find((x) => x.id === fw.fid);
+  if (!f) return;
+  const tags = [...new Set(fw.ftags.split(/[,;]/).map((t) => t.trim()).filter(Boolean))];
+  try {
+    await hgApi('PATCH', `/markups/${f.id}`, { geometry: { ...f.geometry, description: fw.fdesc.trim(), comment: fw.fcomment, tags } });
+    await loadFlags();
+    fw.tmode = 'list';
+    setStatus('Flag saved.');
+  } catch (err) { setStatus(`Could not save the flag: ${err.message}`); }
+  fw.dirty = true;
+}
+
+async function setFlagVisibility(fw, vis) {
+  const f = app.tk.flags.find((x) => x.id === fw.fid);
+  if (!f) return;
+  try { await hgApi('PATCH', `/markups/${f.id}`, { visibility: vis }); await loadFlags(); setStatus(vis === 'published' ? 'Flag published.' : 'Flag is private.'); } catch (err) { setStatus(`Could not change it: ${err.message}`); }
+}
+
+async function deleteFlag(fw) {
+  try {
+    await hgApi('DELETE', `/markups/${fw.fid}`);
+    app.tk.flagSel = null;
+    fw.tmode = 'list';
+    await loadFlags();
+    setStatus('Flag deleted.');
+  } catch (err) { setStatus(`Could not delete: ${err.message}`); }
+  fw.dirty = true;
+}
+
+// Take the drawing you are looking at to a flag.
+function gotoFlag(f) {
+  const idx = SHEETS.findIndex((s) => s.id === f.target_sheet_id);
+  if (idx < 0) { setStatus('That flag is on a sheet that is not loaded.'); return; }
+  const w = activeWin() && !activeWin().floating ? activeWin() : app.wins.find((x) => x.kind === 'drawings' && !x.floating);
+  if (!w) return;
+  w.mode = 'sheet';
+  w.sheetIdx = idx;
+  w.scaleMenu = false;
+  w.gotoBox = f.geometry;
+  app.tk.flagSel = f.id;
+  app.activeSheetWinId = w.id;
+  markAll();
+  markOverlays();
+}
+
+function drawFlags(w, g) {
+  drawTitle(w, g, 'Flags');
+  const tk = app.tk;
+  if (w.tmode === 'flagform') return drawFlagForm(w, g);
+  const a = activeWin();
+  const s = a ? SHEETS[a.sheetIdx] : null;
+  const half = (w.cw - 62) / 2;
+  btn(w, g, 24, TB + 14, half, 76, 'This sheet', () => { w.ftab = 'sheet'; w.scroll = 0; w.dirty = true; }, { size: 34, active: w.ftab !== 'all' });
+  btn(w, g, 38 + half, TB + 14, half, 76, 'All sheets', () => { w.ftab = 'all'; w.scroll = 0; w.dirty = true; }, { size: 34, active: w.ftab === 'all' });
+  field(w, g, 'search', 24, TB + 104, w.cw - 48, 76, 'Search flags...', 38);
+  const q = (w.search || '').trim().toLowerCase();
+  const rows = tk.flags.filter((f) => f.type === 'flag'
+    && (w.ftab === 'all' || (s && f.target_sheet_id === s.id))
+    && (!q || `${f.location} ${f.geometry.description || ''} ${(f.geometry.tags || []).join(' ')} ${f.geometry.comment || ''}`.toLowerCase().includes(q)));
+  const y0 = TB + 196;
+  const rowH = 124;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, rows.length - room)));
+  if (!rows.length) {
+    txt(g, w.ftab === 'all' ? 'No flags in this project.' : 'No flags on this sheet.', 40, y0 + 60, 38, '#9aa3b5');
+    txt(g, 'Press F, or Flag under a drawing, then box the spot.', 40, y0 + 112, 30, '#7d8596');
+  }
+  rows.slice(w.scroll, w.scroll + room).forEach((f, i) => {
+    const y = y0 + i * rowH;
+    const sel = tk.flagSel === f.id;
+    btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => { tk.flagSel = f.id; gotoFlag(f); });
+    if (sel) { g.strokeStyle = '#f97316'; g.lineWidth = 6; rrect(g, 24, y, w.cw - 48, rowH - 10, 18); g.stroke(); }
+    g.fillStyle = '#f97316';
+    g.fillRect(48, y + 20, 22, rowH - 50);
+    txt(g, `${f.location}  ${f.geometry.description || '(no description)'}`.slice(0, 30), 90, y + 50, 36, '#fff');
+    const sub = [(f.geometry.tags || []).map((t) => `#${t}`).join(' '), f.visibility === 'published' ? 'published' : 'private'].filter(Boolean).join('   ');
+    txt(g, sub.slice(0, 40), 90, y + 94, 28, '#9fd0ff');
+    iconBtn(w, g, w.cw - 24 - 94, y + 12, 84, 'edit', () => openFlagForm(w, f), false);
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 300, 92, 'Place flag', () => setBoxTool('flag'), { size: 36, active: tk.boxTool === 'flag' });
+  btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
+}
+
+function drawFlagForm(w, g) {
+  const f = app.tk.flags.find((x) => x.id === w.fid);
+  const T = TB + 14;
+  txt(g, f ? `Flag on ${f.location}` : 'Flag', 40, T + 56, 52, '#fff', true);
+  txt(g, 'Description', 40, T + 120, 30, '#9aa3b5');
+  field(w, g, 'fdesc', 24, T + 132, w.cw - 48, 92, 'Short description', 42);
+  txt(g, 'Comment', 40, T + 276, 30, '#9aa3b5');
+  field(w, g, 'fcomment', 24, T + 288, w.cw - 48, 92, 'Longer note', 42);
+  txt(g, 'Tags (comma-separated)', 40, T + 432, 30, '#9aa3b5');
+  field(w, g, 'ftags', 24, T + 444, w.cw - 48, 92, 'e.g. electrical, coordination', 42);
+  const half = (w.cw - 62) / 2;
+  btn(w, g, 24, T + 580, half, 84, 'Private', () => setFlagVisibility(w, 'private'), { size: 36, active: !!f && f.visibility !== 'published' });
+  btn(w, g, 38 + half, T + 580, half, 84, 'Published', () => setFlagVisibility(w, 'published'), { size: 36, active: !!f && f.visibility === 'published' });
+  btn(w, g, 24, T + 690, half, 96, 'Go to flag', () => f && gotoFlag(f), { size: 38 });
+  btn(w, g, 38 + half, T + 690, half, 96, w.fconfirm ? 'Really delete?' : 'Delete', () => { if (w.fconfirm) deleteFlag(w); else { w.fconfirm = true; w.dirty = true; } }, { size: 38, active: w.fconfirm });
+  const by = w.ch - 120;
+  btn(w, g, 24, by, 400, 96, 'Save', () => saveFlag(w), { size: 40, active: true });
+  btn(w, g, 440, by, 300, 96, 'Back', () => { w.tmode = 'list'; w.fconfirm = false; w.dirty = true; }, { size: 40 });
 }
 
 // ---------- presets and saved layouts ----------
@@ -461,7 +2202,7 @@ function saveLayout() {
   const data = app.wins
     .filter((w) => w !== app.nav && w !== app.puck)
     .map((w) => ({
-      kind: w.kind, mode: w.mode, sheetIdx: w.sheetIdx, width: w.width, follow: w.follow,
+      kind: w.kind, mode: w.mode, sheetIdx: w.sheetIdx, width: w.width, follow: w.follow, floating: w.floating, label: w.label, box: w.box,
       pos: w.group.position.toArray(), quat: w.group.quaternion.toArray(),
       off: w.followOffset.toArray(), fq: w.followQuat.toArray(),
     }));
@@ -482,6 +2223,7 @@ function loadLayout() {
     const w = addWin(d.kind, { width: d.width });
     w.mode = d.mode;
     w.sheetIdx = d.sheetIdx || 0;
+    if (d.floating && d.box) { w.floating = true; w.label = d.label || 'detail'; w.box = d.box; w.gotoBox = d.box; }
     w.follow = !!d.follow;
     w.group.position.fromArray(d.pos);
     w.group.quaternion.fromArray(d.quat);
@@ -547,9 +2289,13 @@ function updateCursor() {
   for (const w of app.wins) {
     if (w !== c.win) setHover(w, null);
   }
+  c.paneMode = false;
   if (c.win) {
     const r = regionAt(c.win, c.u, c.v);
     setHover(c.win, r ? r.key : null);
+    c.paneMode = !!(r && r.pane && !app.mods.alt);
+    // keep the rubber band following the cursor while tracing
+    if (c.win.kind === 'drawings' && (app.tk.boxStart || (app.tk.armedId && (app.tk.snap || (app.tk.draft.length && app.tk.draftWin === c.win))))) c.win.overDirty = true;
   }
 }
 
@@ -559,7 +2305,8 @@ function onMouseDelta(dx, dy) {
   const g = app.gaze;
   // Gaze warp: if you are looking at a different window than the cursor is on,
   // the first mouse movement throws the cursor over to where you are looking.
-  if (g.hit && (!c.win || (g.hit.win !== c.win && g.dwell > 0.15))) {
+  if (app.pan) { c.win = app.pan.win; } // dragging a drawing: stay on it
+  else if (g.hit && (!c.win || (g.hit.win !== c.win && g.dwell > 0.15))) {
     c.win = g.hit.win; c.u = g.hit.u; c.v = g.hit.v;
     return;
   }
@@ -568,14 +2315,26 @@ function onMouseDelta(dx, dy) {
   c.v = THREE.MathUtils.clamp(c.v - (dy * SENS) / c.win.ch, 0, 1);
 }
 
-function click(src, ctrl) {
+function click(src, ctrl, button = 0) {
   const c = app.cursor;
   if (!c.win) return;
   select(c.win);
   const r = regionAt(c.win, c.u, c.v);
+  if (app.textFocus && !(r && r.field)) { app.textFocus.win.dirty = true; app.textFocus = null; }
   if (!r) return;
-  if (r.grab) startGrab(c.win, src === 'ctrl' ? 'ctrl' : isGaze() ? 'gaze' : 'mouse', ctrl);
-  else if (r.fn) r.fn();
+  const grabSrc = src === 'ctrl' ? 'ctrl' : isGaze() ? 'gaze' : 'mouse';
+  // Inside the drawing the mouse steers the drawing (pan, zoom, place points).
+  // Everywhere else, or with Alt held, it steers the window itself.
+  if (r.pane && !(app.mods.alt && src !== 'ctrl')) {
+    if (button === 1 || button === 2) startPan(c.win, src, false);
+    else if (app.tk.armedId || app.tk.boxTool) paneClick(c.win);
+    else if (app.mods.ctrl && src !== 'ctrl') selectAt(c.win);
+    else startPan(c.win, src, true); // a click without a drag selects the shape under the cursor
+    return;
+  }
+  if (button !== 0) return;
+  if (r.grab || r.pane) startGrab(c.win, grabSrc, ctrl);
+  else if (r.fn) r.fn(c.u, c.v);
 }
 
 function startGrab(w, src, ctrl) {
@@ -593,7 +2352,7 @@ function endGrab() {
   if (!app.grab) return;
   const w = app.grab.win;
   app.grab = null;
-  if (w.followWasOn) w.followWasOn = false;
+  if (w === app.nav) dropNav();
   w.dirty = true;
   markAll();
 }
@@ -619,7 +2378,7 @@ function updateFollow(dt) {
   for (const w of app.wins) {
     if (w === app.grab?.win) continue;
     let off; let q;
-    if (w === app.nav) { off = tmpV.set(0, -0.42, -0.85); q = tmpQ.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.46); }
+    if (w === app.nav) { off = tmpV.copy(app.navOff); q = tmpQ.setFromAxisAngle(X_AXIS, NAV_TILT); }
     else if (w === app.puck) { off = tmpV.set(-0.3, -0.42, -0.7); q = tmpQ.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.4); }
     else if (w.follow) { off = tmpV.copy(w.followOffset); q = w.followQuat; }
     else continue;
@@ -651,7 +2410,13 @@ cursorMesh.add(
   new THREE.Mesh(new THREE.RingGeometry(0.6, 1, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true })),
   new THREE.Mesh(new THREE.CircleGeometry(0.22, 16), new THREE.MeshBasicMaterial({ color: 0x2f8fff, depthTest: false, transparent: true })),
 );
+const cross = new THREE.Group();
+for (const [sx, sy] of [[2.6, 0.12], [0.12, 2.6]]) {
+  cross.add(new THREE.Mesh(new THREE.PlaneGeometry(sx, sy), new THREE.MeshBasicMaterial({ color: 0x66ff88, depthTest: false, transparent: true })));
+}
+cursorMesh.add(cross);
 cursorMesh.children.forEach((m) => { m.renderOrder = 999; });
+cross.children.forEach((m) => { m.renderOrder = 999; });
 cursorMesh.visible = false;
 scene.add(cursorMesh);
 
@@ -663,6 +2428,10 @@ function updateCursorMesh() {
   cursorMesh.quaternion.copy(c.win.group.getWorldQuaternion(new THREE.Quaternion()));
   const dist = p.distanceTo(camera.getWorldPosition(tmpV2));
   cursorMesh.scale.setScalar(Math.max(0.008, 0.012 * dist));
+  const pane = !!c.paneMode;
+  cross.visible = pane;
+  cursorMesh.children[0].visible = !pane;
+  cursorMesh.children[1].visible = !pane;
   cursorMesh.visible = true;
 }
 
@@ -677,7 +2446,8 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('pointerdown', (e) => {
   if (e.target !== renderer.domElement) return;
   if (e.button === 2) { lookDrag = true; return; }
-  if (e.button === 0) {
+  if (e.button === 0 || e.button === 1) {
+    if (e.button === 1) e.preventDefault();
     if (!isGaze()) {
       app.mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
       app.mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -685,12 +2455,13 @@ window.addEventListener('pointerdown', (e) => {
       app.cursor.src = 'mouse';
       updateCursor();
     }
-    click('mouse');
+    click('mouse', null, e.button);
   }
 });
 window.addEventListener('pointerup', (e) => {
   if (e.button === 2) lookDrag = false;
   if (e.button === 0 && app.grab && app.grab.src !== 'ctrl') endGrab();
+  if (e.button === 0 || e.button === 1) endPan('mouse');
 });
 window.addEventListener('pointermove', (e) => {
   if (lookDrag && !renderer.xr.isPresenting) {
@@ -705,17 +2476,39 @@ window.addEventListener('pointermove', (e) => {
   if (isGaze()) onMouseDelta(e.movementX, e.movementY);
   else app.cursor.src = 'mouse';
 });
-window.addEventListener('wheel', (e) => {
-  const k = e.deltaY > 0 ? 1 : -1;
+function wheelAction(deltaY) {
+  const k = deltaY > 0 ? 1 : -1;
+  const w = app.cursor.win;
+  const r = w ? regionAt(w, app.cursor.u, app.cursor.v) : null;
   if (app.grab) app.grab.dist = THREE.MathUtils.clamp(app.grab.dist * (k > 0 ? 1.06 : 0.94), 0.4, 10);
-  else if (app.cursor.win && app.cursor.win !== app.nav && app.cursor.win !== app.puck) resizeWin(app.cursor.win, k > 0 ? 0.95 : 1.05);
-}, { passive: true });
+  else if (w && r && r.pane && !app.mods.alt) zoomAt(w, k > 0 ? 1 / 1.15 : 1.15); // over the drawing: zoom the drawing
+  else if (w && w.kind === 'takeoffs' && !app.mods.alt) { w.scroll += k > 0 ? 2 : -2; w.dirty = true; }
+  else if (w && w !== app.nav && w !== app.puck) resizeWin(w, k > 0 ? 0.95 : 1.05); // title bar, frame or Alt: resize the window
+}
+window.addEventListener('wheel', (e) => wheelAction(e.deltaY), { passive: true });
+
+// Typing into a focused text box. Returns true if the key was used up by it.
+function typeKey(e) {
+  const f = app.textFocus;
+  if (!f) return false;
+  const w = f.win;
+  const fld = f.field;
+  if (e.key === 'Backspace') w[fld] = w[fld].slice(0, -1);
+  else if (e.key === 'Enter' || e.key === 'Escape') { app.textFocus = null; setStatus('Done typing.'); }
+  else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && w[fld].length < 120) w[fld] += e.key;
+  w.dirty = true;
+  return true;
+}
 
 window.addEventListener('keydown', (e) => {
+  app.mods = { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey };
+  if (typeKey(e)) { e.preventDefault(); return; }
+  if (takeoffKey(e)) { e.preventDefault(); return; }
   keys.add(e.key);
   if (e.key === 'h' || e.key === 'H') setNavHidden(!app.navHidden);
   else if (e.key === 'm' || e.key === 'M') { app.gazeMode = !app.gazeMode; setStatus(app.gazeMode ? 'Gaze-warp mouse mode ON (look with arrows).' : 'Desktop pointing mode.'); }
   else if (e.key === 'n' || e.key === 'N') newWin('drawings');
+  else if (e.key === 'p' || e.key === 'P') setPassthrough(!app.passthrough);
   else if (e.key === 'Delete' && app.selected) closeWin(app.selected);
   else if (e.key === 'Escape') { if (app.grab) endGrab(); }
   else if (e.key === 'Tab') {
@@ -724,7 +2517,7 @@ window.addEventListener('keydown', (e) => {
     if (list.length) select(list[(list.indexOf(app.selected) + 1) % list.length]);
   }
 });
-window.addEventListener('keyup', (e) => keys.delete(e.key));
+window.addEventListener('keyup', (e) => { keys.delete(e.key); app.mods = { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }; });
 
 // Desktop view only (a headset sets its own field of view): keep about 100
 // degrees across so a narrow browser window still shows the room.
@@ -737,6 +2530,46 @@ function fitView() {
 }
 window.addEventListener('resize', fitView);
 fitView();
+
+// ---------- input relay: the PC's mouse and keyboard, via /pad.html ----------
+function relayMsg(m) {
+  if (!m || typeof m !== 'object') return;
+  if (m.t === 'peers') {
+    const n = m.pads || 0;
+    if (n !== app.pads) {
+      app.pads = n;
+      setStatus(n ? 'PC mouse/keyboard connected.' : 'PC mouse/keyboard disconnected.');
+    }
+  } else if (m.t === 'move' && Number.isFinite(m.dx) && Number.isFinite(m.dy)) {
+    onMouseDelta(m.dx, m.dy);
+  } else if (m.t === 'mods') {
+    app.mods = { shift: !!m.shift, ctrl: !!m.ctrl, alt: !!m.alt };
+  } else if (m.t === 'down' && Number.isInteger(m.b)) {
+    app.cursor.src = 'mouse';
+    click('mouse', null, m.b);
+  } else if (m.t === 'up' && Number.isInteger(m.b)) {
+    if (m.b === 0 && app.grab && app.grab.src !== 'ctrl') endGrab();
+    endPan('mouse');
+  } else if (m.t === 'wheel' && Number.isFinite(m.dy)) {
+    wheelAction(m.dy);
+  } else if (m.t === 'key' && typeof m.key === 'string') {
+    window.dispatchEvent(new KeyboardEvent(m.down ? 'keydown' : 'keyup', { key: m.key.slice(0, 20), shiftKey: !!m.shift, ctrlKey: !!m.ctrl, altKey: !!m.alt }));
+  }
+}
+
+function connectRelay() {
+  let ws;
+  try { ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/relay?role=headset`); } catch (e) { return; }
+  ws.onopen = () => { app.relayOpen = true; };
+  ws.onmessage = (e) => { try { relayMsg(JSON.parse(e.data)); } catch (err) { /* ignore bad message */ } };
+  ws.onclose = () => {
+    app.relayOpen = false;
+    if (app.pads) { app.pads = 0; app.nav.dirty = true; }
+    setTimeout(connectRelay, 3000);
+  };
+  ws.onerror = () => {};
+}
+connectRelay();
 
 // ---------- input: controllers ----------
 for (let i = 0; i < 2; i++) {
@@ -753,7 +2586,7 @@ for (let i = 0; i < 2; i++) {
     updateCursor();
     click('ctrl', c);
   });
-  c.addEventListener('selectend', () => { if (app.grab && app.grab.ctrl === c) endGrab(); });
+  c.addEventListener('selectend', () => { if (app.grab && app.grab.ctrl === c) endGrab(); endPan('ctrl'); });
   c.addEventListener('squeezestart', () => {
     app.lastCtrl = c;
     app.cursor.src = 'ctrl';
@@ -769,7 +2602,26 @@ for (let i = 0; i < 2; i++) {
 // While holding a window in the headset: stick up/down = distance, left/right = size.
 function readSticks(dt) {
   const session = renderer.xr.getSession();
-  if (!session || !app.grab) return;
+  if (!session) return;
+  if (!app.grab) {
+    // Pointing at a drawing: left stick pans it, right stick up/down zooms it.
+    const cw = app.cursor.win;
+    const r = cw ? regionAt(cw, app.cursor.u, app.cursor.v) : null;
+    if (!cw || !r || !r.pane || !cw.view || app.cursor.src !== 'ctrl') return;
+    for (const src of session.inputSources) {
+      const a = src.gamepad && src.gamepad.axes;
+      if (!a || a.length < 4) continue;
+      if (src.handedness === 'left') {
+        if (Math.abs(a[2]) > 0.15) cw.view.cx += (a[2] * dt * 900) / cw.view.zoom;
+        if (Math.abs(a[3]) > 0.15) cw.view.cy += (a[3] * dt * 900) / cw.view.zoom;
+      } else if (Math.abs(a[3]) > 0.15) {
+        const k = Math.exp(-a[3] * dt * 1.6);
+        zoomAt(cw, k);
+      }
+      clampView(cw, winSD(cw));
+    }
+    return;
+  }
   for (const src of session.inputSources) {
     const a = src.gamepad && src.gamepad.axes;
     if (!a || a.length < 4) continue;
@@ -779,10 +2631,38 @@ function readSticks(dt) {
   // Left controller X/Y button toggles the nav bar (best-effort: button 4 or 5).
 }
 
+// ---------- real HammGrid data ----------
+async function loadHammGrid() {
+  try {
+    const st = await (await fetch('/hg-status')).json();
+    if (!st.configured) { setStatus('Sample data. Run "node setup-hammgrid.js" in the vr folder to link HammGrid.'); return; }
+    const pr = await fetch('/hg/projects');
+    if (!pr.ok) throw new Error(`projects ${pr.status}`);
+    const project = (await pr.json()).projects[0];
+    if (!project) { setStatus('HammGrid has no projects yet. Showing sample data.'); return; }
+    const sr = await fetch(`/hg/projects/${project.id}/sheets`);
+    if (!sr.ok) throw new Error(`sheets ${sr.status}`);
+    const sheets = (await sr.json()).sheets.map((s) => ({
+      id: s.id, number: s.sheet_number, title: s.current_title || '', versionId: s.current_version_id, discipline: s.discipline,
+    }));
+    if (!sheets.length) { setStatus(`Project ${project.name} has no sheets yet. Showing sample data.`); return; }
+    useRealSheets(project, sheets);
+    loadItems().catch((err) => setStatus(`Could not load take-off items: ${err.message}`));
+    loadFlags();
+    for (const w of app.wins) { if (w.kind === 'drawings') { w.mode = 'list'; w.sheetIdx = 0; } }
+    pickFirstActive();
+    markAll();
+    setStatus(`Loaded ${sheets.length} sheets from ${project.name}.`);
+  } catch (err) {
+    setStatus(`Could not reach HammGrid (${err.message}). Showing sample data.`);
+  }
+}
+
 // ---------- start up ----------
 app.nav = addWin('nav');
 app.puck = addWin('puck');
 app.puck.group.visible = false;
+loadNav();
 app.loadedFromSave = loadLayout();
 if (!app.loadedFromSave) preset('desk');
 select(app.wins.find((w) => w !== app.nav && w !== app.puck));
@@ -790,8 +2670,8 @@ setStatus(app.loadedFromSave ? 'Loaded your saved layout.' : 'Loaded the starter
 // Start the nav bar in its place immediately.
 {
   const f = headFrame();
-  app.nav.group.position.copy(new THREE.Vector3(0, -0.42, -0.85).applyAxisAngle(UP, f.yaw).add(f.pos));
-  app.nav.group.quaternion.setFromAxisAngle(UP, f.yaw).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.46));
+  app.nav.group.position.copy(app.navOff.clone().applyAxisAngle(UP, f.yaw).add(f.pos));
+  app.nav.group.quaternion.setFromAxisAngle(UP, f.yaw).multiply(new THREE.Quaternion().setFromAxisAngle(X_AXIS, NAV_TILT));
   app.puck.group.position.copy(app.nav.group.position);
 }
 
@@ -799,6 +2679,10 @@ setStatus(app.loadedFromSave ? 'Loaded your saved layout.' : 'Loaded the starter
 renderer.xr.addEventListener('sessionstart', () => {
   if (!app.loadedFromSave) setTimeout(() => preset('desk'), 700);
 });
+
+app.fn = { boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+setImageLoadedHandler(markAll);
+loadHammGrid();
 
 let last = 0;
 renderer.setAnimationLoop((time) => {
@@ -808,20 +2692,32 @@ renderer.setAnimationLoop((time) => {
     const r = 1.4 * dt;
     if (keys.has('ArrowLeft')) yaw += r;
     if (keys.has('ArrowRight')) yaw -= r;
-    if (keys.has('ArrowUp')) pitch = Math.min(1.3, pitch + r);
-    if (keys.has('ArrowDown')) pitch = Math.max(-1.3, pitch - r);
+    if (app.grab) {
+      // While a window is held, Up/Down resize it instead of tilting the view.
+      if (keys.has('ArrowUp')) resizeWin(app.grab.win, 1 + 0.6 * dt);
+      if (keys.has('ArrowDown')) resizeWin(app.grab.win, 1 - 0.6 * dt);
+    } else {
+      if (keys.has('ArrowUp')) pitch = Math.min(1.3, pitch + r);
+      if (keys.has('ArrowDown')) pitch = Math.max(-1.3, pitch - r);
+    }
     applyLook();
   } else readSticks(dt);
 
   updateFollow(dt);
   updateGrab(dt);
+  updatePan();
   updateGaze(dt);
   updateCursor();
 
   for (const w of app.wins) {
+    if (w.kind === 'drawings') {
+      const m = app.cursor.win === w ? (app.cursor.paneMode ? 'pane' : 'window') : null;
+      if (w.ctrlMode !== m) { w.ctrlMode = m; w.dirty = true; }
+    }
+    updatePane(w, time);
     if (w.dirty) { w.dirty = false; drawWin(w); w.tex.needsUpdate = true; }
     const active = w.id === app.activeSheetWinId && w.kind === 'drawings';
-    w.frame.material.color.setHex(w === app.selected ? 0x2f8fff : active ? 0xf0a030 : w.kind === 'nav' || w.kind === 'puck' ? 0x3a4050 : 0x2b303b);
+    w.frame.material.color.setHex(w === app.cursor.win && app.cursor.paneMode ? 0x43a047 : w === app.cursor.win && app.mods.alt && w.kind === 'drawings' ? 0xff9800 : w === app.selected ? 0x2f8fff : active ? 0xf0a030 : w.kind === 'nav' || w.kind === 'puck' ? 0x3a4050 : 0x2b303b);
   }
   updateCursorMesh();
   renderer.render(scene, camera);

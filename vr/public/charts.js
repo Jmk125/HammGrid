@@ -1,7 +1,7 @@
 // Sample content for the VR room prototype. Everything here is made up so the
 // room can be tried without touching real HammGrid data.
 
-export const SHEETS = [
+const SAMPLE_SHEETS = [
   { number: 'A101', title: 'FIRST FLOOR PLAN' },
   { number: 'A102', title: 'SECOND FLOOR PLAN' },
   { number: 'A201', title: 'EXTERIOR ELEVATIONS' },
@@ -11,7 +11,7 @@ export const SHEETS = [
 ];
 
 // Take-off items per sheet number.
-export const TAKEOFFS = {
+const SAMPLE_TAKEOFFS = {
   A101: [
     { name: 'Type 1 partition, 3-5/8" stud', qty: '412 LF', color: '#e53935' },
     { name: 'Type 2 partition, rated', qty: '186 LF', color: '#fb8c00' },
@@ -42,6 +42,40 @@ export const TAKEOFFS = {
   ],
 };
 
+export let SHEETS = SAMPLE_SHEETS;
+export let TAKEOFFS = SAMPLE_TAKEOFFS;
+export const dataState = { mode: 'sample', project: null };
+
+// ---- real HammGrid sheets (loaded through the VR server's /hg/ proxy) ----
+const imgCache = new Map();
+let onImageLoaded = () => {};
+export function setImageLoadedHandler(fn) { onImageLoaded = fn; }
+
+// Returns the image once it has loaded, otherwise null (and starts loading it).
+export function hgImage(url) {
+  let e = imgCache.get(url);
+  if (!e) {
+    const img = new Image();
+    e = { img, ok: false };
+    img.onload = () => { e.ok = true; onImageLoaded(); };
+    img.onerror = () => { e.failed = true; };
+    img.src = url;
+    imgCache.set(url, e);
+  }
+  return e.ok ? e.img : null;
+}
+
+export const thumbUrl = (s) => `/hg/sheet-versions/${s.versionId}/thumb`;
+export const previewUrl = (s) => `/hg/sheet-versions/${s.versionId}/preview`;
+
+export function useRealSheets(project, sheets) {
+  SHEETS = sheets;
+  TAKEOFFS = {}; // sample take-offs must not show up on real sheets that share a number
+  dataState.mode = 'real';
+  dataState.project = project;
+  cache.clear();
+}
+
 export const DOCS = [
   { name: 'RFI 012 - Door hardware at 104', note: 'Open' },
   { name: 'RFI 013 - Slab depression at kitchen', note: 'Answered' },
@@ -63,6 +97,7 @@ const cache = new Map();
 // different sizes so readability can be judged on any window.
 export function sheetCanvas(idx) {
   if (cache.has(idx)) return cache.get(idx);
+  if (SHEETS[idx].versionId) return realSheetCanvas(idx);
   const { number, title } = SHEETS[idx];
   const W = 3072;
   const H = 2048;
@@ -117,6 +152,34 @@ export function sheetCanvas(idx) {
   g.fillText('CORRIDOR', 2600, 900);
   g.font = '12px Arial';
   g.fillText('1/8" = 1\'-0"   NOTE: VERIFY ALL DIMENSIONS IN FIELD', 1500, 1850);
+  cache.set(idx, c);
+  return c;
+}
+
+// A real sheet: its preview image fitted into the same 3072x2048 area the sample
+// sheets use, centred, with the page's own aspect ratio kept.
+function realSheetCanvas(idx) {
+  const W = 3072;
+  const H = 2048;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, W, H);
+  const img = hgImage(previewUrl(SHEETS[idx]));
+  if (!img) {
+    g.fillStyle = '#888';
+    g.font = '60px Arial';
+    g.textAlign = 'center';
+    g.fillText('Loading sheet...', W / 2, H / 2);
+    return c; // not cached: asked for again once the image arrives
+  }
+  const k = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+  const w = img.naturalWidth * k;
+  const h = img.naturalHeight * k;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
   cache.set(idx, c);
   return c;
 }
