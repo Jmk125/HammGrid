@@ -619,6 +619,7 @@ function drawTakeoffs(w, g) {
   if (w.tmode === 'omit') return drawOmit(w, g);
   if (w.tmode === 'assemblies') return drawAssemblies(w, g);
   if (w.tmode === 'asmform') return drawAsmForm(w, g);
+  if (w.tmode === 'asmtpls') return drawAsmTemplates(w, g);
   if (w.tmode === 'templates' || w.tmode === 'existing') return drawPicker(w, g);
   const a = activeWin();
   const s = a ? SHEETS[a.sheetIdx] : null;
@@ -842,7 +843,8 @@ function drawOmit(w, g) {
 }
 
 // ---------- assemblies: one box places the area + four edges on linked items ----------
-const ASM_SLOTS = [['area', 'Area', 'area'], ['top', 'Top edge', 'linear'], ['bottom', 'Bottom edge', 'linear'], ['left', 'Left edge', 'linear'], ['right', 'Right edge', 'linear']];
+const ASM_SLOTS = [['area', 'Area', 'area'], ['top', 'Head', 'linear'], ['bottom', 'Sill', 'linear'], ['left', 'Left Jamb', 'linear'], ['right', 'Right Jamb', 'linear']]; // key, default label (HammGrid's), item type
+const slotLabel = (a, k, def) => (a && a[`${k}_label`]) || def;
 function armAssembly(a) {
   const tk = app.tk;
   if (tk.armedId) stopTakeoff();
@@ -892,7 +894,9 @@ function openAsmForm(w, a) {
   w.aId = a ? a.id : null;
   w.aName = a ? a.name : '';
   w.aLinks = {};
-  for (const [k] of ASM_SLOTS) w.aLinks[k] = a ? a[`${k}_item_id`] || null : null;
+  for (const [k, def] of ASM_SLOTS) { w.aLinks[k] = a ? a[`${k}_item_id`] || null : null; w[`aL_${k}`] = slotLabel(a, k, def); }
+  w.aTpl = false;
+  w.aTplPick = null;
   w.aConfirm = false;
   w.dirty = true;
   select(w);
@@ -906,10 +910,10 @@ async function saveAsm(w) {
   const name = (w.aName || '').trim();
   if (!name) { setStatus('Type a name first.'); return; }
   const links = {};
-  for (const [k] of ASM_SLOTS) links[`${k}_item_id`] = w.aLinks[k] || null;
+  for (const [k, def] of ASM_SLOTS) { links[`${k}_item_id`] = w.aLinks[k] || null; links[`${k}_label`] = (w[`aL_${k}`] || '').trim() || def; }
   try {
     let id = w.aId;
-    if (!id) id = (await hgApi('POST', `/projects/${tkPid()}/take-off-assemblies`, { name })).assembly.id;
+    if (!id) id = (await hgApi('POST', `/projects/${tkPid()}/take-off-assemblies`, { name, ...(w.aTplPick ? { template_id: w.aTplPick } : {}) })).assembly.id;
     await hgApi('PATCH', `/projects/${tkPid()}/take-off-assemblies/${id}`, { name, ...links });
     await loadItems();
     const a = app.tk.assemblies.find((x) => x.id === id);
@@ -944,37 +948,120 @@ function drawAssemblies(w, g) {
     btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => (on ? stopAssembly() : armAssembly(a)));
     if (on) { g.strokeStyle = '#43a047'; g.lineWidth = 6; rrect(g, 24, y, w.cw - 48, rowH - 10, 18); g.stroke(); }
     txt(g, a.name.slice(0, 24), 48, y + 46, 38, '#fff');
-    const linked = ASM_SLOTS.filter(([k]) => a[`${k}_item_id`]).map(([k]) => k).join(', ');
+    const linked = ASM_SLOTS.filter(([k]) => a[`${k}_item_id`]).map(([k, def]) => slotLabel(a, k, def)).join(', ');
     txt(g, (linked || 'no items linked').slice(0, 40), 48, y + 88, 28, '#9fd0ff');
     iconBtn(w, g, w.cw - 24 - 94, y + 8, 84, 'edit', () => openAsmForm(w, a), false);
     iconBtn(w, g, w.cw - 24 - 190, y + 8, 84, on ? 'stop' : 'play', () => (on ? stopAssembly() : armAssembly(a)), on);
   });
   const by = w.ch - 112;
   btn(w, g, 24, by, 360, 92, 'New assembly', () => openAsmForm(w, null), { size: 36 });
-  btn(w, g, 400, by, 220, 92, 'Back', () => { w.tmode = 'list'; w.dirty = true; }, { size: 38 });
+  btn(w, g, 400, by, 300, 92, 'Templates...', () => openAsmTemplates(w), { size: 34 });
+  btn(w, g, 716, by, 200, 92, 'Back', () => { w.tmode = 'list'; w.dirty = true; }, { size: 38 });
   btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
   btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
 }
+// ---- assembly templates (global label sets, shared with HammGrid) ----
+async function loadAsmTemplates() {
+  try { app.tk.asmTemplates = (await hgApi('GET', '/take-off-assembly-templates')).templates || []; } catch (e) { app.tk.asmTemplates = app.tk.asmTemplates || []; }
+}
+async function openAsmTemplates(w) {
+  w.tmode = 'asmtpls';
+  w.scroll = 0;
+  w.dirty = true;
+  await loadAsmTemplates();
+  w.dirty = true;
+}
+function openTplForm(w, t) {
+  w.tmode = 'asmform';
+  w.aTpl = true;
+  w.aId = t ? t.id : null;
+  w.aName = t ? t.name : '';
+  for (const [k, def] of ASM_SLOTS) w[`aL_${k}`] = slotLabel(t, k, def);
+  w.aConfirm = false;
+  w.dirty = true;
+  select(w);
+}
+async function saveTpl(w) {
+  const name = (w.aName || '').trim();
+  if (!name) { setStatus('Type a name first.'); return; }
+  const body = { name };
+  for (const [k, def] of ASM_SLOTS) body[`${k}_label`] = (w[`aL_${k}`] || '').trim() || def;
+  try {
+    if (w.aId) await hgApi('PATCH', `/take-off-assembly-templates/${w.aId}`, body);
+    else await hgApi('POST', '/take-off-assembly-templates', body);
+    await loadAsmTemplates();
+    w.tmode = 'asmtpls';
+    setStatus(`Template ${name} saved.`);
+  } catch (err) { setStatus(`Could not save the template: ${err.message}`); }
+  markAll();
+}
+async function deleteTpl(w) {
+  try {
+    await hgApi('DELETE', `/take-off-assembly-templates/${w.aId}`);
+    await loadAsmTemplates();
+    w.tmode = 'asmtpls';
+    setStatus('Template deleted (assemblies made from it are unchanged).');
+  } catch (err) { setStatus(`Could not delete: ${err.message}`); }
+  markAll();
+}
+function drawAsmTemplates(w, g) {
+  const list = app.tk.asmTemplates || [];
+  txt(g, 'Assembly templates', 40, TB + 70, 50, '#fff', true);
+  txt(g, 'Saved sets of slot labels. Pick one when you make a new assembly.', 40, TB + 118, 28, '#9aa3b5');
+  const y0 = TB + 150, rowH = 112;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, list.length - room)));
+  if (!list.length) txt(g, 'No templates yet. Make one with New template.', 40, y0 + 60, 34, '#9aa3b5');
+  list.slice(w.scroll, w.scroll + room).forEach((t, i) => {
+    const y = y0 + i * rowH;
+    btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => openTplForm(w, t));
+    txt(g, t.name.slice(0, 24), 48, y + 46, 38, '#fff');
+    txt(g, ASM_SLOTS.map(([k, def]) => slotLabel(t, k, def)).join(' / ').slice(0, 56), 48, y + 88, 28, '#9fd0ff');
+    iconBtn(w, g, w.cw - 24 - 94, y + 8, 84, 'edit', () => openTplForm(w, t), false);
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 360, 92, 'New template', () => openTplForm(w, null), { size: 36 });
+  btn(w, g, 400, by, 220, 92, 'Back', () => { w.tmode = 'assemblies'; w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
+}
+function pickAsmTemplate(w) {
+  const list = app.tk.asmTemplates || [];
+  const ids = [null, ...list.map((t) => t.id)];
+  w.aTplPick = ids[(ids.indexOf(w.aTplPick ?? null) + 1) % ids.length];
+  const t = list.find((x) => x.id === w.aTplPick);
+  for (const [k, def] of ASM_SLOTS) w[`aL_${k}`] = slotLabel(t, k, def);
+  w.dirty = true;
+}
 function drawAsmForm(w, g) {
   const T = TB + 14;
-  txt(g, w.aId ? 'Edit assembly' : 'New assembly', 40, T + 56, 52, '#fff', true);
+  const tpl = !!w.aTpl;
+  txt(g, tpl ? (w.aId ? 'Edit template' : 'New template') : (w.aId ? 'Edit assembly' : 'New assembly'), 40, T + 56, 52, '#fff', true);
   txt(g, 'Name', 40, T + 108, 30, '#9aa3b5');
-  field(w, g, 'aName', 24, T + 120, w.cw - 48, 92, 'e.g. Window', 42);
-  txt(g, 'Linked items (click a slot to cycle). Edges take linear items; area takes an area item.', 40, T + 262, 26, '#9aa3b5');
-  ASM_SLOTS.forEach(([k, label, type], i) => {
-    const y = T + 280 + i * 100;
+  field(w, g, 'aName', 24, T + 120, w.cw - 48, 92, tpl ? 'e.g. Door' : 'e.g. Window', 42);
+  let y0 = T + 250;
+  if (!tpl && !w.aId) {
+    const t = (app.tk.asmTemplates || []).find((x) => x.id === w.aTplPick);
+    if (!app.tk.asmTemplates) loadAsmTemplates().then(() => { w.dirty = true; });
+    btn(w, g, 24, T + 224, w.cw - 48, 70, `Start from template: ${t ? t.name.slice(0, 30) : 'none'}  (click to change)`, () => pickAsmTemplate(w), { size: 30 });
+    y0 = T + 316;
+  }
+  txt(g, tpl ? 'Slot labels (click a box, then type):' : 'Slot label (type) and linked item (click to cycle). Edges take linear items; area takes an area item.', 40, y0 + 8, 26, '#9aa3b5');
+  ASM_SLOTS.forEach(([k, def, type], i) => {
+    const y = y0 + 30 + i * 100;
+    field(w, g, `aL_${k}`, 24, y, tpl ? w.cw - 48 : 640, 88, def, 38);
+    if (tpl) return;
     const it = w.aLinks[k] ? app.tk.byId.get(w.aLinks[k]) : null;
-    btn(w, g, 24, y, w.cw - 48, 88, '', () => cycleSlot(w, k, type));
-    txt(g, `${label}:`, 48, y + 56, 34, '#c9ced8');
-    if (it) { g.fillStyle = it.color; g.fillRect(250, y + 22, 26, 44); }
-    txt(g, it ? it.name.slice(0, 24) : `none (${type} item)`, it ? 290 : 250, y + 56, 34, it ? '#fff' : '#7d8596');
+    btn(w, g, 680, y, w.cw - 704, 88, '', () => cycleSlot(w, k, type));
+    if (it) { g.fillStyle = it.color; g.fillRect(700, y + 22, 26, 44); }
+    txt(g, it ? it.name.slice(0, 26) : `none (${type} item)`, it ? 742 : 700, y + 56, 34, it ? '#fff' : '#7d8596');
   });
   const by = w.ch - 120;
-  btn(w, g, 24, by, 300, 96, 'Save', () => saveAsm(w), { size: 40, active: !!(w.aName || '').trim() });
-  btn(w, g, 340, by, 260, 96, 'Cancel', () => { w.tmode = 'assemblies'; w.dirty = true; }, { size: 40 });
+  btn(w, g, 24, by, 300, 96, 'Save', () => (tpl ? saveTpl(w) : saveAsm(w)), { size: 40, active: !!(w.aName || '').trim() });
+  btn(w, g, 340, by, 260, 96, 'Cancel', () => { w.tmode = tpl ? 'asmtpls' : 'assemblies'; w.dirty = true; }, { size: 40 });
   if (w.aId) {
     if (!w.aConfirm) btn(w, g, 616, by, 260, 96, 'Delete', () => { w.aConfirm = true; w.dirty = true; }, { size: 40 });
-    else btn(w, g, 616, by, 300, 96, 'Really delete?', () => deleteAsm(w), { size: 36, active: true });
+    else btn(w, g, 616, by, 300, 96, 'Really delete?', () => (tpl ? deleteTpl(w) : deleteAsm(w)), { size: 36, active: true });
   }
 }
 
@@ -3340,7 +3427,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 app.fn = {
-    armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+    armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 

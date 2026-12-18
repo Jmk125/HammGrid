@@ -132,7 +132,7 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 
 - [ ] Take-offs window > `Assemblies...`: lists the project's assemblies (the same ones as on the PC). `New assembly` makes one: name, then click each slot (Area, Top, Bottom, Left, Right edge) to cycle through the matching items (area item for Area, linear items for edges). Pencil edits, Delete asks twice. Deleting an assembly never touches items or shapes.
 - [ ] Play an assembly (or click its row), then click two opposite corners on the drawing. One box places the area and all four edges on their linked items. Stays armed for more boxes; `Stop` in the bar or Esc ends it. Ctrl+Z undoes a whole box.
-- [ ] Not built yet: assembly label editing and templates, editing scale zones, middle-mouse precision cursor, photos/other markup types, PC-window mirror window.
+- [ ] Not built yet: editing scale zones, middle-mouse precision cursor, photos/other markup types, PC-window mirror window.
 
 ## 17. PC screen window
 
@@ -141,13 +141,13 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] To type into Excel: press `Esc` on the pad page (releases the VR mouse), click into Excel and work normally. You see your real cursor in the window. To get the VR mouse back, click the pad page and then its box. Typing into the PC screen window from the headset is not possible (a web page cannot drive the OS).
 - [ ] Reload the headset page: the screen reappears by itself while the PC page is still sharing. `Stop sharing` (or ending the share from the browser bar) blanks the window.
 - [ ] If the window stays on "No PC screen yet" with sharing on, Windows Firewall is probably blocking the browser's UDP: allow the browser on Private networks.
-- [ ] Not built yet: audio, clipboard sharing, assembly label editing and templates, editing scale zones, middle-mouse precision cursor, photos/other markup types.
+- [ ] Not built yet: audio, clipboard sharing, editing scale zones, middle-mouse precision cursor, photos/other markup types.
 
 ## 18. Precision cursor
 
 - [ ] Arm a take-off item (or a box tool), put the cursor in the drawing and HOLD the middle mouse button: the green crosshair turns red and the cursor moves at 20% speed, like HammGrid's hold-middle precision. Release and it speeds back up, staying where you left it. Left-click places a point while the cursor is slow.
 - [ ] With nothing armed, middle-drag still pans the drawing.
-- [ ] Not built yet: audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
+- [ ] Not built yet: audio and clipboard sharing, editing scale zones, photos/other markup types.
 
 ## 19. Environment look
 
@@ -159,7 +159,7 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] Hold `M` with the cursor over a drawing: a round blue-ringed 3x lens appears at the cursor with a red crosshair, showing the drawing under it (sharp tile when you are zoomed in). Release `M` and it goes. Works with any tool or none. It does not show take-off shapes, same as HammGrid.
 - [ ] Combine with the precision cursor: hold `M` and the middle button together to place a point exactly.
 - [ ] The desktop gaze-warp toggle moved from `M` to `G` (M is the lens now). Do not press `G` in the headset unless you mean it.
-- [ ] Not built yet: audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
+- [ ] Not built yet: audio and clipboard sharing, editing scale zones, photos/other markup types.
 
 ## 21. PC control (flip the mouse and keyboard between the room and the PC)
 
@@ -170,4 +170,11 @@ A web page cannot move the Windows cursor, so this uses a small helper you start
 - [ ] Press `Ctrl+Alt+P` on the keyboard: the pad page comes to the front and the mouse and keyboard steer the room again. Pressing it again flips to the PC (releasing the mouse where it was). Esc on the pad page also releases the mouse, as before.
 - [ ] Safety: the helper never clicks or types for you (its only keypress is F24, sent to the pad page), only accepts connections from this PC, and does nothing unless you started it.
 - [ ] If the pad page does not come forward on Ctrl+Alt+P, check its tab title still contains "PC mouse and keyboard" and the browser window is not minimized to the tray. If the cursor lands in the wrong place, you probably shared a second monitor; it assumes the main one.
-- [ ] Not built yet: audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types, flags on documents.
+- [ ] Not built yet: audio and clipboard sharing, editing scale zones, photos/other markup types, flags on documents.
+
+## 22. Assembly labels and templates
+
+- [ ] Take-offs > `Assemblies...` > `New assembly` (or the pencil on one): each slot now has an editable label box (Area, Head, Sill, Left Jamb, Right Jamb by default; click the box, type) next to its linked-item button. Save keeps both. The assembly list shows the labels of the linked slots.
+- [ ] New assembly > `Start from template: none (click to change)` cycles your saved templates and fills in their labels.
+- [ ] `Assemblies...` > `Templates...`: list of templates (the same global ones as on the PC). `New template` (name plus the five labels), pencil to edit, Delete asks twice. Deleting a template does not change assemblies made from it.
+- [ ] Not built yet: audio and clipboard sharing for the PC screen, editing scale zones, photos/other markup types, flags on documents.

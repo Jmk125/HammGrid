@@ -63,7 +63,7 @@ function mapToFile(urlPath) {
 // the paths below are reachable. Like the input relay, this lets anyone who can
 // open the VR page use that account, so only run it on a network you trust.
 const HG_FILE = process.env.VR_HG_CONFIG || path.join(__dirname, 'hammgrid.local.json');
-const HG_ALLOWED = /^\/(projects|sheet-versions|sheets|take-off-items|take-off-instances|take-off-templates|take-off-folders|flags|markups|documents|document-versions)(\/|\?|$)/;
+const HG_ALLOWED = /^\/(projects|sheet-versions|sheets|take-off-items|take-off-instances|take-off-templates|take-off-folders|take-off-assembly-templates|flags|markups|documents|document-versions)(\/|\?|$)/;
 let hgCfg = null;
 try { hgCfg = JSON.parse(fs.readFileSync(HG_FILE, 'utf8')); } catch { hgCfg = null; }
 let hgCookie = null;
