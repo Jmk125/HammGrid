@@ -35,6 +35,10 @@ function disciplineStorageKey() {
   return `hammgrid-discipline-filter:${projectId}`;
 }
 
+function revisionStorageKey() {
+  return `hammgrid-revision-filter:${projectId}`;
+}
+
 // Bookmarks are per-device (localStorage), keyed by sheet_id - sheet ids are
 // globally unique, so one key also covers combined mode.
 const BOOKMARKS_KEY = 'hammgrid-bookmarked-sheets';
