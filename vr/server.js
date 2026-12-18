@@ -328,9 +328,10 @@ function lanIp() {
 }
 
 // The address a peer can be reached at: loopback means "this PC", so use its LAN address.
+let headsetFacingIp = ''; // the PC address the headset itself used to reach this server (right network, not WSL/VPN)
 function realIp(addr) {
   const ip = String(addr || '').replace(/^::ffff:/, '');
-  return ip === '::1' || ip === '127.0.0.1' || !ip ? lanIp() : ip;
+  return ip === '::1' || ip === '127.0.0.1' || !ip ? (headsetFacingIp || lanIp()) : ip;
 }
 
 function isLoopback(addr) {
@@ -358,11 +359,13 @@ server.on('upgrade', (req, socket, head) => {
   const group = role === 'pad' ? pads : role === 'control' ? controls : headsets;
   wss.handleUpgrade(req, socket, head, (ws) => {
     group.add(ws);
-    const peerIp = realIp(req.socket.remoteAddress);
+    if (role === 'headset') { const li = String(req.socket.localAddress || '').replace(/^::ffff:/, ''); if (li && li !== '::1' && li !== '127.0.0.1') headsetFacingIp = li; }
+    const remoteAddr = req.socket.remoteAddress;
     ws.on('message', (data) => {
       let text = data.toString();
       // WebRTC hides LAN addresses behind random ".local" names that the Quest may not be
       // able to resolve; swap them for the sender's real address.
+      const peerIp = realIp(remoteAddr);
       if (text.includes('.local')) text = text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local/g, peerIp);
       const isPcc = text.startsWith('{"t":"pcc"');
       if (role === 'control') { // the helper talks to the PC page and the headset
