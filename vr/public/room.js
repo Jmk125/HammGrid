@@ -315,7 +315,7 @@ function activeWin() {
 
 function describe(w) {
   if (!w) return 'nothing selected';
-  if (w.kind === 'drawings') return w.mode === 'sheet' ? `Drawings ${SHEETS[w.sheetIdx].number}` : 'Drawings (list)';
+  if (w.kind === 'drawings') return w.mode === 'sheet' ? `Drawings ${winSheet(w).number}` : 'Drawings (list)';
   return KIND_LABEL[w.kind];
 }
 
@@ -361,6 +361,7 @@ function drawWin(w) {
   if (w.kind === 'photo') return drawPhoto(w, g);
   if (w.kind === 'takeoffs') return drawTakeoffs(w, g);
   if (w.kind === 'flags' && dataState.mode === 'real') return drawFlags(w, g);
+  if (w.kind === 'documents' && dataState.mode === 'real') return drawDocsWin(w, g);
   return drawSimpleList(w, g, w.kind === 'documents' ? DOCS : FLAGS);
 }
 
@@ -403,22 +404,33 @@ function drawSheetList(w, g) {
 }
 
 function drawSheet(w, g) {
-  const s = SHEETS[w.sheetIdx];
+  const s = winSheet(w);
   const d = getSD(s);
   drawTitle(w, g, w.floating ? w.label : `${s.number}  ${s.title}`);
   g.fillStyle = '#20242d';
   g.fillRect(0, TB, w.cw, STRIP);
   if (w.floating) btn(w, g, 24, TB + 12, 300, STRIP - 24, 'Reset view', () => { w.gotoBox = w.box; w.dirty = true; markOverlays(); });
   else {
-    btn(w, g, 24, TB + 12, 300, STRIP - 24, 'Back to list', () => { w.mode = 'list'; w.scaleMenu = false; markAll(); });
-    btn(w, g, 340, TB + 12, 170, STRIP - 24, 'Prev', () => stepSheet(w, -1));
-    btn(w, g, 526, TB + 12, 170, STRIP - 24, 'Next', () => stepSheet(w, 1));
+    if (s.doc) {
+      btn(w, g, 24, TB + 12, 300, STRIP - 24, (w.linkBack || []).length ? 'Return' : 'Close document', () => ((w.linkBack || []).length ? linkReturn(w) : closeDocView(w)));
+      btn(w, g, 340, TB + 12, 170, STRIP - 24, 'Prev pg', () => docPage(w, -1));
+      btn(w, g, 526, TB + 12, 170, STRIP - 24, 'Next pg', () => docPage(w, 1));
+    } else {
+      btn(w, g, 24, TB + 12, 300, STRIP - 24, 'Back to list', () => { w.mode = 'list'; w.scaleMenu = false; markAll(); });
+      btn(w, g, 340, TB + 12, 170, STRIP - 24, 'Prev', () => stepSheet(w, -1));
+      btn(w, g, 526, TB + 12, 170, STRIP - 24, 'Next', () => stepSheet(w, 1));
+    }
   }
   const scaleTxt = d.state !== 'ready' ? 'Loading...' : d.feetPerInch ? TK.scaleLabel(d.feetPerInch) : 'Set scale';
-  btn(w, g, 714, TB + 12, 360, STRIP - 24, scaleTxt, () => { w.scaleMenu = !w.scaleMenu; w.dirty = true; }, { size: 34, active: d.state === 'ready' && !d.feetPerInch });
-  if (!w.floating) txt(g, `${w.sheetIdx + 1} of ${SHEETS.length}`, 1100, TB + 64, 34, '#c9ced8');
+  if (s.doc) {
+    if ((s.versions || []).length > 1) btn(w, g, 714, TB + 12, 360, STRIP - 24, `Revision: ${(s.versions.find((v) => v.id === s.docVersionId) || {}).revision_name || 'next'}`.slice(0, 26), () => docRevision(w), { size: 30 });
+    txt(g, `page ${s.page}${s.pages ? ' of ' + s.pages : ''}`, 1100, TB + 64, 34, '#c9ced8');
+  } else {
+    btn(w, g, 714, TB + 12, 360, STRIP - 24, scaleTxt, () => { w.scaleMenu = !w.scaleMenu; w.dirty = true; }, { size: 34, active: d.state === 'ready' && !d.feetPerInch });
+    if (!w.floating) txt(g, `${w.sheetIdx + 1} of ${SHEETS.length}`, 1100, TB + 64, 34, '#c9ced8');
+  }
   if (w.id === app.activeSheetWinId) txt(g, 'ACTIVE', 1250, TB + 64, 34, '#f0a030', true);
-  if ((w.linkBack || []).length) { const b = w.linkBack[w.linkBack.length - 1]; btn(w, g, 1420, TB + 12, 520, STRIP - 24, `Return to ${SHEETS[b.idx].number}`, () => linkReturn(w), { size: 34, active: true }); }
+  if ((w.linkBack || []).length && !s.doc) { const b = w.linkBack[w.linkBack.length - 1]; btn(w, g, 1420, TB + 12, 520, STRIP - 24, `Return to ${(b.doc || SHEETS[b.idx]).number}`, () => linkReturn(w), { size: 34, active: true }); }
   // Which thing the mouse is steering right now: the drawing, or the window.
   const m = w.ctrlMode;
   g.fillStyle = m === 'pane' ? '#1f6b2e' : m === 'window' ? '#1d4f86' : '#2a2f3a';
@@ -466,6 +478,11 @@ function drawBar(w, g, d) {
   g.fillStyle = '#2f3644';
   g.fillRect(0, y0, w.cw, 4);
   if (dataState.mode !== 'real') { txt(g, 'Link HammGrid to take off (see the README).', 40, y0 + 120, 40, '#9aa3b5'); return; }
+  if (d.sheet.doc) {
+    txt(g, 'Document: markups and flags only (take-offs are for drawings).', 40, y0 + 120, 36, '#9aa3b5');
+    chip(w, g, w.cw - 24 - 190, y0 + 118, 190, 84, 'Flag', tk.boxTool === 'flag', () => setBoxTool('flag'));
+    return;
+  }
   const armed = tk.armedId ? tk.byId.get(tk.armedId) : null;
   const si = selInst(d);
   const cur = armed || (si && tk.byId.get(si.item_id)) || (tk.selItemId ? tk.byId.get(tk.selItemId) : null);
@@ -544,7 +561,7 @@ function drawBar(w, g, d) {
 function drawScaleMenu(w, g, d) {
   g.fillStyle = '#1a1d24';
   g.fillRect(0, PANE_Y, w.cw, PANE_H);
-  txt(g, `Scale for ${SHEETS[w.sheetIdx].number}`, 60, PANE_Y + 100, 64, '#fff', true);
+  txt(g, `Scale for ${winSheet(w).number}`, 60, PANE_Y + 100, 64, '#fff', true);
   txt(g, 'Quantities use this. It is saved to HammGrid, so the PC sees it too.', 60, PANE_Y + 160, 36, '#9aa3b5');
   const cols = 3;
   const bw = (w.cw - 120 - (cols - 1) * 24) / cols;
@@ -626,7 +643,7 @@ function drawTakeoffs(w, g) {
   if (w.tmode === 'markups') return drawMarkupsPanel(w, g);
   if (w.tmode === 'templates' || w.tmode === 'existing') return drawPicker(w, g);
   const a = activeWin();
-  const s = a ? SHEETS[a.sheetIdx] : null;
+  const s = a ? winSheet(a) : null;
   const d = s ? getSD(s) : null;
   g.fillStyle = '#3a2e12';
   g.fillRect(0, TB, w.cw, 96);
@@ -1210,6 +1227,7 @@ function faceMe(w) {
 }
 
 function stepSheet(w, d) {
+  w.docView = null;
   w.sheetIdx = (w.sheetIdx + d + SHEETS.length) % SHEETS.length;
   w.view = null;
   markAll();
@@ -1333,7 +1351,7 @@ const PANE_Y = TB + STRIP; // where the drawing area starts inside a drawing win
 const PANE_H = 2048;
 const BAR_Y = PANE_Y + PANE_H; // the take-off bar starts here
 const sheetData = new Map();
-const sdKey = (s) => (s.versionId ? `v${s.versionId}` : `s${s.number}`);
+const sdKey = (s) => (s.doc ? `d${s.docVersionId}p${s.page}` : s.versionId ? `v${s.versionId}` : `s${s.number}`);
 
 function getSD(s) {
   const k = sdKey(s);
@@ -1341,9 +1359,27 @@ function getSD(s) {
   if (!d) {
     d = { key: k, sheet: s, state: 'loading', W: 3072, H: 2048, rs: 1, feetPerInch: null, zones: [], instances: [] };
     sheetData.set(k, d);
-    if (s.versionId) loadSD(d); else d.state = 'ready';
+    if (s.doc) loadDocSD(d); else if (s.versionId) loadSD(d); else d.state = 'ready';
   }
   return d;
+}
+
+async function loadDocSD(d) {
+  const s = d.sheet;
+  try {
+    const size = await jfetch(`/vr/doc/info/${s.docVersionId}?page=${s.page}`);
+    s.pages = size.pages;
+    s.title = `page ${s.page} of ${size.pages}`;
+    d.rs = TK.renderScaleFor(size.w, size.h, false);
+    d.W = size.w * d.rs;
+    d.H = size.h * d.rs;
+    d.markups = await loadMarkupsFor(d);
+    d.state = 'ready';
+  } catch (err) {
+    d.state = 'error';
+    setStatus(`Could not open ${s.number}: ${err.message}`);
+  }
+  markAll();
 }
 
 async function loadSD(d) {
@@ -1371,7 +1407,8 @@ async function loadSD(d) {
   markAll();
 }
 
-const winSD = (w) => getSD(SHEETS[w.sheetIdx]);
+const winSheet = (w) => w.docView || SHEETS[w.sheetIdx];
+const winSD = (w) => getSD(winSheet(w));
 const ctxFor = (d) => ({ renderScale: d.rs, feetPerInch: d.feetPerInch, zones: d.zones });
 
 async function setSheetScale(d, feetPerInch, w) {
@@ -1517,7 +1554,7 @@ function baseTexture(s, idx) {
   const key = sdKey(s);
   let t = baseTex.get(key);
   if (t) return t;
-  const src = s.versionId ? hgImage(previewUrl(s)) : sheetCanvas(idx);
+  const src = s.doc ? hgImage(`/vr/doc/page/${s.docVersionId}?page=${s.page}&px=3072`) : s.versionId ? hgImage(previewUrl(s)) : sheetCanvas(idx);
   if (!src) return null;
   t = new THREE.Texture(src);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -1535,7 +1572,7 @@ function baseTexture(s, idx) {
 function updateHi(w, d, now) {
   const v = w.view;
   const u = w.pane.material.uniforms;
-  if (!d.sheet.versionId) { u.uHiOn.value = 0; return; }
+  if (!d.sheet.versionId && !d.sheet.doc) { u.uHiOn.value = 0; return; }
   const sig = `${Math.round(v.cx)},${Math.round(v.cy)},${v.zoom.toFixed(4)}`;
   if (w.hiSig !== sig) { w.hiSig = sig; w.hiSigT = now; }
   const pw = w.cw / v.zoom, ph = PANE_H / v.zoom;
@@ -1557,7 +1594,7 @@ function updateHi(w, d, now) {
   if (px < 256) return;
   w.hiLoading = true;
   const key = d.key;
-  const url = `/vr/tile/${d.sheet.versionId}?x=${x0 / d.W}&y=${y0 / d.H}&w=${(x1 - x0) / d.W}&h=${(y1 - y0) / d.H}&px=${px}`;
+  const url = `${d.sheet.doc ? `/vr/doc/tile/${d.sheet.docVersionId}?page=${d.sheet.page}&` : `/vr/tile/${d.sheet.versionId}?`}x=${x0 / d.W}&y=${y0 / d.H}&w=${(x1 - x0) / d.W}&h=${(y1 - y0) / d.H}&px=${px}`;
   const img = new Image();
   img.onload = () => {
     w.hiLoading = false;
@@ -1579,7 +1616,7 @@ function updatePane(w, now) {
   const show = w.kind === 'drawings' && w.mode === 'sheet' && !w.scaleMenu;
   if (!show) { if (w.pane) { w.pane.visible = false; w.over.visible = false; } return; }
   ensurePane(w);
-  const s = SHEETS[w.sheetIdx];
+  const s = winSheet(w);
   const d = getSD(s);
   const key = sdKey(s);
   if (w.viewKey !== key) { w.viewKey = key; w.view = null; }
@@ -2181,6 +2218,7 @@ function armRaw(id) {
 
 function armItem(id) {
   const tk = app.tk;
+  { const aw = activeWin(); if (aw && winSheet(aw).doc) { setStatus('Take-offs are for drawings. Open a drawing first.'); return; } }
   if (tk.armedId === id) { stopTakeoff(); return; }
   armRaw(id);
   const it = tk.byId.get(id);
@@ -2482,9 +2520,11 @@ function selectAt(w) {
   else {
     const fl = hitFlag(d, pt);
     const mk = fl ? null : hitMarkup(w, d, pt);
+    const again = mk && tk.mkSel === mk.id && mk.type !== 'photo' && mk.linked_document_id;
     tk.mkSel = mk ? mk.id : null;
+    if (again) { openLinkedDoc(w, mk); markAll(); markOverlays(); return; }
     if (fl) { openFlagForm(findFlagsWin(), fl); setStatus('Flag selected. Edit it in the Flags window.'); }
-    else if (mk) { app.tk.flagSel = null; if (mk.type === 'photo') openPhotoViewer(mk); else setStatus(`${mk.type} markup selected. Delete removes it; Take-offs > Markups publishes it.`); }
+    else if (mk) { app.tk.flagSel = null; if (mk.type === 'photo') openPhotoViewer(mk); else setStatus(`${mk.type} markup selected${mk.linked_document_id ? ' (linked to a document: click it again to open)' : ''}. Delete removes it; Take-offs > Markups publishes it.`); }
     else {
       app.tk.flagSel = null;
       const lk = hitLink(d, pt);
@@ -2637,6 +2677,7 @@ function popOut(w, box) {
   const d = winSD(w);
   const n = app.wins.filter((x) => x.floating).length;
   const nw = addWin('drawings', { sheet: w.sheetIdx, width: 1.2 });
+  nw.docView = w.docView || null;
   nw.floating = true;
   nw.label = `${d.sheet.number} detail ${n + 1}`;
   nw.box = box;
@@ -2654,7 +2695,10 @@ const CLOUD_BUMP = { 'cloud-small': 14, 'cloud-large': 30 };
 const PHOTO_COLORS = { empty: '#e11d48', linked: '#2563eb' };
 
 async function loadMarkupsFor(d) {
-  try { return ((await hgApi('GET', `/sheets/${d.sheet.id}/markups`)).markups || []).filter((m) => m.type !== 'flag'); } catch (e) { return []; }
+  try {
+    if (d.sheet.doc) return ((await hgApi('GET', `/documents/${d.sheet.docId}/markups`)).markups || []).filter((m) => m.type !== 'flag' && (m.geometry.page || 1) === d.sheet.page);
+    return ((await hgApi('GET', `/sheets/${d.sheet.id}/markups`)).markups || []).filter((m) => m.type !== 'flag');
+  } catch (e) { return []; }
 }
 async function reloadMarkups(d) {
   d.markups = await loadMarkupsFor(d);
@@ -2666,6 +2710,7 @@ function armMarkup(tool) {
   const tk = app.tk;
   if (tk.mk.tool === tool && tk.boxTool === 'markup') { stopMarkup(); return; }
   if ((tool === 'text' || tool === 'textbox') && !(tk.mk.text || '').trim()) { setStatus('Type the text in the box first, then pick Text and click where it goes.'); return; }
+  if (tool === 'link') { const aw = activeWin(); if (aw && winSheet(aw).doc) { setStatus('Sheet links go on drawings, not documents.'); return; } }
   if (tk.armedId) stopTakeoff();
   tk.assembly = null;
   tk.boxTool = 'markup';
@@ -2688,9 +2733,12 @@ function stopMarkup() {
   markOverlays();
 }
 
+const mkBase = (d) => (d.sheet.doc ? `/documents/${d.sheet.docId}/markups` : `/sheets/${d.sheet.id}/markups`);
+const stampPage = (d, g) => (d.sheet.doc ? { ...g, page: d.sheet.page } : g);
+
 async function createMarkup(d, type, geometry, style) {
   try {
-    const r = await hgApi('POST', `/sheets/${d.sheet.id}/markups`, { type, geometry, style });
+    const r = await hgApi('POST', mkBase(d), { type, geometry: stampPage(d, geometry), style });
     await reloadMarkups(d);
     app.tk.mkSel = r.markup.id;
     setStatus(`${type === 'photo' ? 'Photo pin' : type} placed (private to you; publish it from Take-offs > Markups). Click another spot or press Esc.`);
@@ -2737,6 +2785,7 @@ function markupClick(w, d, pt) {
       markOverlays();
       return;
     }
+    if (tool === 'pin') { savePin(w, d, geom); return; }
     if (tool === 'rect') createMarkup(d, 'rect', geom, style);
     else if (tool === 'textbox') createMarkup(d, 'text', { ...geom, text: (tk.mk.text || '').trim() }, { color: tk.mk.color, strokeWidth: 2 });
     else createMarkup(d, 'cloud', geom, { ...style, bumpSize: CLOUD_BUMP[tool] });
@@ -3008,9 +3057,9 @@ function drawPhoto(w, g) {
   const pv = w.photoV;
   if (!pv) { txt(g, 'Click a blue photo pin on a drawing.', w.cw / 2, TB + 500, 44, '#9aa3b5', false, 'center'); return; }
   const v = pv.versions[pv.idx];
-  if (!pv.markup.linked_document_id) { txt(g, 'No photo on this pin yet.', w.cw / 2, TB + 500, 48, '#ffb4a8', false, 'center'); return; }
+  if (!pv.markup.linked_document_id && !pv.peek) { txt(g, 'No photo on this pin yet.', w.cw / 2, TB + 500, 48, '#ffb4a8', false, 'center'); return; }
   if (pv.loading || !v) { txt(g, 'Loading...', w.cw / 2, TB + 500, 48, '#9aa3b5', false, 'center'); return; }
-  const img = hgImage(`/hg/document-versions/${v.id}/preview`);
+  const img = hgImage(v.url || `/hg/document-versions/${v.id}/preview`);
   const ah = 1300;
   if (!img) txt(g, 'Loading the photo...', w.cw / 2, TB + ah / 2, 44, '#9aa3b5', false, 'center');
   else {
@@ -3064,21 +3113,72 @@ function openLink(w, l) {
   const idx = SHEETS.findIndex((s) => s.id === l.target_sheet_id);
   if (idx < 0) { setStatus(`Sheet ${l.target_sheet_number || ''} is not in this project list.`); return; }
   if (w.floating) { setStatus('Open links from a main drawing window, not a pop-out.'); return; }
-  (w.linkBack = w.linkBack || []).push({ idx: w.sheetIdx, view: w.view ? { ...w.view } : null });
+  (w.linkBack = w.linkBack || []).push({ idx: w.sheetIdx, view: w.view ? { ...w.view } : null, doc: w.docView || null });
+  w.docView = null;
   w.sheetIdx = idx;
   w.view = null;
-  setStatus(`Opened ${l.target_sheet_number || 'the linked sheet'}. Use Return (top bar) to go back.`);
+  if (l.pin && l.pin.region) w.gotoBox = l.pin.region;
+  setStatus(`Opened ${l.target_sheet_number || 'the linked sheet'}${l.pin ? ' at your pinned detail' : ''}. Use Return (top bar) to go back.`);
   markAll();
   markOverlays();
 }
 function linkReturn(w) {
   const b = (w.linkBack || []).pop();
   if (!b) return;
+  w.docView = b.doc || null;
   w.sheetIdx = b.idx;
   w.view = null;
   w.restoreView = b.view;
   markAll();
   markOverlays();
+}
+
+// Pinned details: a saved close-up of a spot on the linked sheet, shown by Peek (HammGrid's per-user pins).
+function startPin(w, l, srcD) {
+  if (!w) return;
+  const idx = SHEETS.findIndex((s) => s.id === l.target_sheet_id);
+  if (idx < 0) { setStatus('The linked sheet is not in this project list.'); return; }
+  (w.linkBack = w.linkBack || []).push({ idx: w.sheetIdx, view: w.view ? { ...w.view } : null, doc: w.docView || null });
+  w.docView = null;
+  w.sheetIdx = idx;
+  w.view = null;
+  if (l.pin && l.pin.region) w.gotoBox = l.pin.region;
+  const tk = app.tk;
+  if (tk.armedId) stopTakeoff();
+  tk.boxTool = 'markup';
+  tk.mk.tool = 'pin';
+  tk.mk.pinFor = { link: l, srcD };
+  tk.boxStart = null;
+  setStatus(`Pin detail: click two corners around the part of ${l.target_sheet_number} you want to keep (Esc cancels).`);
+  markAll();
+  markOverlays();
+}
+async function savePin(w, d, region) {
+  const pf = app.tk.mk.pinFor;
+  if (!pf) return;
+  try {
+    await hgApi('PUT', `/projects/${tkPid()}/link-pins`, { link_id: pf.link.id, region, target_version_id: d.sheet.versionId });
+    stopMarkup();
+    app.tk.mk.pinFor = null;
+    linkReturn(w);
+    await reloadLinks(pf.srcD);
+    setStatus('Detail pinned. Peek in Take-offs > Markups > Links shows it; clicking the link opens the sheet right there.');
+  } catch (err) { setStatus(`Could not pin it: ${err.message}`); }
+}
+function peekPin(l) {
+  let pw = app.wins.find((x) => x.kind === 'photo');
+  if (!pw) { pw = addWin('photo'); const f = headFrame(); placeAround(pw, f, 24, 1.3, f.pos.y); }
+  const url = `/hg${String(l.pin.image_url).replace(/^\/api/, '')}`;
+  pw.photoV = { markup: { linked_document_id: null }, peek: true, versions: [{ id: 0, url }], idx: 0, loading: false, name: `Pinned detail of ${l.target_sheet_number}` };
+  select(pw);
+  pw.dirty = true;
+  setStatus(l.pin.check === 'revised' ? 'That sheet was revised since you pinned this - Confirm it in the Links list once you have checked.' : 'Pinned detail.');
+}
+async function unpin(d, l) {
+  try { await hgApi('DELETE', `/projects/${tkPid()}/link-pins/${l.pin.id}`); await reloadLinks(d); setStatus('Pin removed.'); } catch (err) { setStatus(`Could not unpin: ${err.message}`); }
+}
+async function confirmPin(d, l) {
+  try { await hgApi('POST', `/projects/${tkPid()}/link-pins/${l.pin.id}/confirm`, { link_id: l.id }); await reloadLinks(d); setStatus('Pin confirmed against the current sheet.'); } catch (err) { setStatus(`Could not confirm: ${err.message}`); }
 }
 
 async function saveLink(d, target) {
@@ -3127,13 +3227,20 @@ function drawLinksList(w, g, d) {
   list.slice(w.scroll, w.scroll + room).forEach((l, i) => {
     const y = y0 + i * rowH;
     const win = activeWin();
-    btn(w, g, 24, y, w.cw - 24 - 48 - (l.link_type === 'manual' ? 250 : 0), rowH - 8, '', () => { if (win) openLink(win, l); });
-    txt(g, `${l.target_sheet_number || '?'}  ${String(l.target_title || '').slice(0, 30)}`, 48, y + 40, 32, '#fff');
-    txt(g, `${l.link_type === 'manual' ? 'manual' : 'auto'}${l.pin ? '  (pinned detail)' : ''}${l.label ? '  ' + l.label : ''}`.slice(0, 48), 48, y + 72, 24, '#9fd0ff');
-    if (l.link_type === 'manual') {
-      const confirm = w.linkDel === l.id;
-      btn(w, g, w.cw - 24 - 240, y, 240, rowH - 8, confirm ? 'Really?' : 'Delete', () => { if (confirm) { w.linkDel = null; deleteLink(d, l); } else { w.linkDel = l.id; w.dirty = true; } }, { size: 32, active: confirm });
-    }
+    const acts = [];
+    if (l.pin) {
+      acts.push(['Peek', 150, () => peekPin(l)]);
+      if (l.pin.check === 'revised') acts.push(['Confirm', 190, () => confirmPin(d, l)]);
+      acts.push(['Re-pin', 170, () => startPin(win, l, d)]);
+      acts.push([w.linkDel === 'p' + l.id ? 'Really?' : 'Unpin', 170, () => { if (w.linkDel === 'p' + l.id) { w.linkDel = null; unpin(d, l); } else { w.linkDel = 'p' + l.id; w.dirty = true; } }]);
+    } else acts.push(['Pin detail', 220, () => startPin(win, l, d)]);
+    if (l.link_type === 'manual') acts.push([w.linkDel === l.id ? 'Really?' : 'Delete', 170, () => { if (w.linkDel === l.id) { w.linkDel = null; deleteLink(d, l); } else { w.linkDel = l.id; w.dirty = true; } }]);
+    const aw = acts.reduce((a, b) => a + b[1] + 8, 0);
+    btn(w, g, 24, y, w.cw - 48 - aw, rowH - 8, '', () => { if (win) openLink(win, l); });
+    txt(g, `${l.target_sheet_number || '?'}  ${String(l.target_title || '').slice(0, 22)}`, 48, y + 40, 30, '#fff');
+    txt(g, `${l.link_type === 'manual' ? 'manual' : 'auto'}${l.pin ? (l.pin.check === 'revised' ? '  pinned - sheet REVISED, check it' : l.pin.check === 'moved' ? '  pinned - link moved' : '  pinned detail') : ''}${l.label ? '  ' + l.label : ''}`.slice(0, 44), 48, y + 72, 24, l.pin && l.pin.check ? '#ffcc80' : '#9fd0ff');
+    let ax = w.cw - 24;
+    for (let k = acts.length - 1; k >= 0; k--) { const [lab, bw, fn] = acts[k]; ax -= bw; btn(w, g, ax, y, bw, rowH - 8, lab, fn, { size: 28, active: lab === 'Really?' || lab === 'Confirm' }); ax -= 8; }
   });
   const by = w.ch - 112;
   btn(w, g, w.cw - 540, by, 150, 92, 'Back', () => { w.mkTab = 'markups'; w.scroll = 0; w.dirty = true; }, { size: 36 });
@@ -3147,6 +3254,7 @@ function drawMarkupsPanel(w, g) {
   const a = activeWin();
   const d = a ? winSD(a) : null;
   if (d && tk.mk.pendingLink) return drawLinkPicker(w, g, d);
+  if (w.docPick) return drawDocPicker(w, g);
   if (w.mkTab === 'links') return drawLinksList(w, g, d);
   const sel = d ? mkSelected(d) : null;
   txt(g, 'Markups', 40, TB + 70, 50, '#fff', true);
@@ -3182,6 +3290,15 @@ function drawMarkupsPanel(w, g) {
       const fs0 = (sel.style && sel.style.fontSize) || 20;
       if (!(sel.geometry.w > 0)) { put('Smaller', 170, () => patchMarkupStyle(sel, d, { fontSize: Math.max(8, fs0 - 4) })); put('Bigger', 170, () => patchMarkupStyle(sel, d, { fontSize: fs0 + 4 })); }
     }
+    if (sel.type !== 'photo') {
+      ay += 84;
+      x = 24;
+      if (sel.linked_document_id) {
+        put('Open document', 300, () => openLinkedDoc(a, sel));
+        put('Unlink', 200, () => setMarkupDoc(sel, d, null));
+        put('Change...', 220, () => { w.docPick = { markupId: sel.id, d }; w.docSearch = ''; w.scroll = 0; w.dirty = true; });
+      } else put('Link document...', 340, () => { w.docPick = { markupId: sel.id, d }; w.docSearch = ''; w.scroll = 0; w.dirty = true; });
+    }
     txt(g, 'Drag its handles or body on the drawing to reshape or move it.', 24, ay + 104, 24, '#7d8596');
     ay += 120;
   }
@@ -3211,7 +3328,7 @@ function drawMarkupsPanel(w, g) {
     g.fillStyle = (m.style && m.style.color) || '#e11d48';
     g.fillRect(44, y + 18, 24, 40);
     const g0 = m.geometry || {};
-    const desc = m.type === 'text' ? `"${String(g0.text || '').slice(0, 24)}"` : m.type === 'photo' ? (m.linked_document_id ? 'photo attached' : 'no photo yet') : '';
+    const desc = m.type === 'text' ? `"${String(g0.text || '').slice(0, 24)}"` : m.type === 'photo' ? (m.linked_document_id ? 'photo attached' : 'no photo yet') : m.linked_document_id ? `-> ${docName(m.linked_document_id)}`.slice(0, 26) : '';
     txt(g, `${m.type}  ${desc}`.slice(0, 34), 90, y + 36, 30, '#fff');
     txt(g, `${m.visibility === 'published' ? 'Published' : 'Private'}  -  ${m.author_name || ''}`.slice(0, 44), 90, y + 68, 24, '#9fd0ff');
   });
@@ -3227,6 +3344,135 @@ function drawMarkupsPanel(w, g) {
   btn(w, g, w.cw - 220, by, 190, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 34 });
 }
 
+// ---------- documents: the project's RFIs, submittals, specs and photos, opened right in a drawing window ----------
+app.docs = { list: [], folders: [], loaded: false };
+const docName = (id) => ((app.docs.list.find((x) => x.id === id) || {}).name || `document ${id}`);
+
+async function loadDocs() {
+  if (dataState.mode !== 'real') return;
+  try {
+    const [a, b] = await Promise.all([hgApi('GET', `/projects/${tkPid()}/documents`), hgApi('GET', `/projects/${tkPid()}/documents/folders`)]);
+    app.docs.list = a.documents || [];
+    app.docs.folders = b.folders || [];
+    app.docs.loaded = true;
+  } catch (err) { setStatus(`Could not load documents: ${err.message}`); }
+  markAll();
+}
+
+function docTargetWin() {
+  const a = activeWin();
+  return a && a.kind === 'drawings' && !a.floating ? a : app.wins.find((x) => x.kind === 'drawings' && !x.floating) || null;
+}
+
+async function openDocument(doc, opts = {}) {
+  const w = opts.win || docTargetWin();
+  if (!w) { setStatus('Open a Drawings window first, then pick the document.'); return; }
+  let versions = [];
+  try { versions = (await hgApi('GET', `/documents/${doc.id}`)).versions || []; } catch (e) { /* fall back to the current version */ }
+  const vid = doc.current_version_id || (versions[0] && versions[0].id);
+  if (!vid) { setStatus('That document has no file.'); return; }
+  if (opts.push) (w.linkBack = w.linkBack || []).push({ idx: w.sheetIdx, view: w.view ? { ...w.view } : null, doc: w.docView || null });
+  w.docView = { doc: true, id: null, docId: doc.id, docVersionId: vid, page: opts.page || 1, number: doc.name, title: '', versions };
+  w.mode = 'sheet';
+  w.scaleMenu = false;
+  w.view = null;
+  app.activeSheetWinId = w.id;
+  setStatus(`Opened ${doc.name}. Markups and flags work here; Close document goes back.`);
+  markAll();
+  markOverlays();
+}
+
+function openLinkedDoc(w, m) {
+  const doc = app.docs.list.find((x) => x.id === m.linked_document_id);
+  if (!doc) { setStatus('That linked document is not in the list (reload from the Documents window).'); return; }
+  openDocument(doc, { win: w, push: true });
+}
+
+function closeDocView(w) { w.docView = null; w.view = null; markAll(); markOverlays(); }
+function docPage(w, dir) {
+  const s = w.docView;
+  if (!s) return;
+  const np = Math.max(1, Math.min(s.pages || 1, s.page + dir));
+  if (np === s.page) return;
+  w.docView = { ...s, page: np };
+  w.view = null;
+  markAll();
+  markOverlays();
+}
+function docRevision(w) {
+  const s = w.docView;
+  if (!s || !(s.versions || []).length) return;
+  const i = s.versions.findIndex((v) => v.id === s.docVersionId);
+  const nv = s.versions[(i + 1) % s.versions.length];
+  w.docView = { ...s, docVersionId: nv.id, page: 1, pages: 0 };
+  w.view = null;
+  setStatus(`Showing revision ${nv.revision_name || nv.id}.`);
+  markAll();
+  markOverlays();
+}
+
+async function setMarkupDoc(m, d, docId) {
+  try {
+    await hgApi('PATCH', `/markups/${m.id}`, { linked_document_id: docId });
+    await reloadMarkups(d);
+    setStatus(docId ? `Linked to ${docName(docId)}. Click the markup again to open it.` : 'Document unlinked.');
+  } catch (err) { setStatus(`Could not change the link: ${err.message}`); }
+}
+
+function drawDocPicker(w, g) {
+  const dp = w.docPick;
+  txt(g, 'Link to which document?', 40, TB + 70, 46, '#fff', true);
+  field(w, g, 'docSearch', 24, TB + 100, w.cw - 48, 80, 'Search documents...', 36);
+  const q = (w.docSearch || '').trim().toLowerCase();
+  const list = app.docs.list.filter((x) => !q || x.name.toLowerCase().includes(q));
+  const rowH = 84, y0 = TB + 200;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, list.length - room)));
+  if (!list.length) txt(g, 'No documents match.', 40, y0 + 50, 32, '#7d8596');
+  list.slice(w.scroll, w.scroll + room).forEach((doc, i) => {
+    const y = y0 + i * rowH;
+    btn(w, g, 24, y, w.cw - 48, rowH - 8, '', () => { const m = (dp.d.markups || []).find((x) => x.id === dp.markupId); w.docPick = null; w.dirty = true; if (m) setMarkupDoc(m, dp.d, doc.id); });
+    txt(g, doc.name.slice(0, 52), 48, y + 50, 32, '#fff');
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 300, 92, 'Cancel', () => { w.docPick = null; w.dirty = true; }, { size: 36 });
+  btn(w, g, w.cw - 380, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 34 });
+  btn(w, g, w.cw - 220, by, 190, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 34 });
+}
+
+function drawDocsWin(w, g) {
+  drawTitle(w, g, `Documents - ${dataState.project.name}`);
+  if (!app.docs.loaded && !w.docsAsked) { w.docsAsked = true; loadDocs(); }
+  field(w, g, 'search', 24, TB + 14, w.cw - 48 - 250, 76, 'Search documents...', 38);
+  btn(w, g, w.cw - 24 - 230, TB + 14, 230, 76, 'Reload', loadDocs, { size: 32 });
+  const q = (w.search || '').trim().toLowerCase();
+  const rows = [];
+  const fid = w.dfolder || null;
+  if (q) app.docs.list.filter((x) => x.name.toLowerCase().includes(q)).forEach((x) => rows.push({ doc: x }));
+  else {
+    if (fid) { const cur = app.docs.folders.find((f) => f.id === fid); rows.push({ up: true, parent: cur ? cur.parent_folder_id : null }); }
+    app.docs.folders.filter((f) => (f.parent_folder_id || null) === fid).forEach((f) => rows.push({ folder: f }));
+    app.docs.list.filter((x) => (x.folder_id || null) === fid).forEach((x) => rows.push({ doc: x }));
+  }
+  const y0 = TB + 110, rowH = 124;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, rows.length - room)));
+  if (!rows.length) txt(g, app.docs.loaded ? 'Nothing here.' : 'Loading...', 40, y0 + 60, 38, '#9aa3b5');
+  rows.slice(w.scroll, w.scroll + room).forEach((r, i) => {
+    const y = y0 + i * rowH;
+    if (r.up) { btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => { w.dfolder = r.parent; w.scroll = 0; w.dirty = true; }); txt(g, '..  (up one folder)', 50, y + 70, 38, '#9fd0ff'); return; }
+    if (r.folder) { btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => { w.dfolder = r.folder.id; w.scroll = 0; w.dirty = true; }); txt(g, `[ ${r.folder.name} ]`, 50, y + 70, 40, '#f0a030', true); return; }
+    const doc = r.doc;
+    btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => openDocument(doc));
+    txt(g, doc.name.slice(0, 46), 50, y + 52, 36, '#fff');
+    const ls = (doc.linked_sheets || []).map((x) => x.sheet_number).join(', ');
+    txt(g, `${doc.revision_name ? 'Rev ' + doc.revision_name + '   ' : ''}${doc.is_image ? 'photo   ' : ''}${ls ? 'markups on: ' + ls : ''}`.slice(0, 64), 50, y + 96, 26, '#9fd0ff');
+  });
+  const by = w.ch - 112;
+  btn(w, g, w.cw - 380, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 34 });
+  btn(w, g, w.cw - 220, by, 190, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 34 });
+}
+
 // ---------- flags ----------
 async function loadFlags() {
   try { app.tk.flags = (await hgApi('GET', `/projects/${tkPid()}/flags`)).flags || []; } catch (err) { app.tk.flags = []; }
@@ -3234,7 +3480,8 @@ async function loadFlags() {
   markOverlays();
 }
 
-const flagsOn = (d) => app.tk.flags.filter((f) => f.type === 'flag' && f.target_sheet_id === d.sheet.id);
+const flagOnSheet = (f, s) => (s.doc ? f.target_document_id === s.docId && (f.geometry.page || 1) === s.page : f.target_sheet_id === s.id && !f.target_document_id);
+const flagsOn = (d) => app.tk.flags.filter((f) => f.type === 'flag' && flagOnSheet(f, d.sheet));
 
 function hitFlag(d, pt) {
   let best = null;
@@ -3247,7 +3494,7 @@ function hitFlag(d, pt) {
 
 async function createFlag(w, d, box) {
   try {
-    const r = await hgApi('POST', `/sheets/${d.sheet.id}/markups`, { type: 'flag', geometry: { ...box, description: '', comment: '', tags: [] }, style: { color: '#f97316', strokeWidth: 2 } });
+    const r = await hgApi('POST', mkBase(d), { type: 'flag', geometry: stampPage(d, { ...box, description: '', comment: '', tags: [] }), style: { color: '#f97316', strokeWidth: 2 } });
     await loadFlags();
     const f = app.tk.flags.find((x) => x.id === r.markup.id);
     setStatus('Flag placed. Add a description in the Flags window.');
@@ -3305,12 +3552,16 @@ async function deleteFlag(fw) {
 
 // Take the drawing you are looking at to a flag.
 function gotoFlag(f) {
-  const idx = SHEETS.findIndex((s) => s.id === f.target_sheet_id);
+  const idx = f.target_document_id ? 0 : SHEETS.findIndex((s) => s.id === f.target_sheet_id);
   if (idx < 0) { setStatus('That flag is on a sheet that is not loaded.'); return; }
   const w = activeWin() && !activeWin().floating ? activeWin() : app.wins.find((x) => x.kind === 'drawings' && !x.floating);
   if (!w) return;
   w.mode = 'sheet';
-  w.sheetIdx = idx;
+  if (f.target_document_id) {
+    const vid = (app.docs.list.find((x) => x.id === f.target_document_id) || {}).current_version_id;
+    if (!vid) { setStatus('That flag is on a document that is not loaded.'); return; }
+    w.docView = { doc: true, id: null, docId: f.target_document_id, docVersionId: vid, page: f.geometry.page || 1, number: f.location, title: '' };
+  } else { w.docView = null; w.sheetIdx = idx; }
   w.scaleMenu = false;
   w.gotoBox = f.geometry;
   app.tk.flagSel = f.id;
@@ -3324,14 +3575,14 @@ function drawFlags(w, g) {
   const tk = app.tk;
   if (w.tmode === 'flagform') return drawFlagForm(w, g);
   const a = activeWin();
-  const s = a ? SHEETS[a.sheetIdx] : null;
+  const s = a ? winSheet(a) : null;
   const half = (w.cw - 62) / 2;
   btn(w, g, 24, TB + 14, half, 76, 'This sheet', () => { w.ftab = 'sheet'; w.scroll = 0; w.dirty = true; }, { size: 34, active: w.ftab !== 'all' });
   btn(w, g, 38 + half, TB + 14, half, 76, 'All sheets', () => { w.ftab = 'all'; w.scroll = 0; w.dirty = true; }, { size: 34, active: w.ftab === 'all' });
   field(w, g, 'search', 24, TB + 104, w.cw - 48, 76, 'Search flags...', 38);
   const q = (w.search || '').trim().toLowerCase();
   const rows = tk.flags.filter((f) => f.type === 'flag'
-    && (w.ftab === 'all' || (s && f.target_sheet_id === s.id))
+    && (w.ftab === 'all' || (s && flagOnSheet(f, s)))
     && (!q || `${f.location} ${f.geometry.description || ''} ${(f.geometry.tags || []).join(' ')} ${f.geometry.comment || ''}`.toLowerCase().includes(q)));
   const y0 = TB + 196;
   const rowH = 124;
@@ -4002,6 +4253,7 @@ async function loadHammGrid() {
     useRealSheets(project, sheets);
     loadItems().catch((err) => setStatus(`Could not load take-off items: ${err.message}`));
     loadFlags();
+    loadDocs();
     for (const w of app.wins) { if (w.kind === 'drawings') { w.mode = 'list'; w.sheetIdx = 0; } }
     pickFirstActive();
     markAll();
@@ -4034,7 +4286,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 app.fn = {
-    armMarkup, stopMarkup, markupClick, openLink, linkReturn, saveLink, deleteLink, hitLink, reloadLinks, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+    openDocument, closeDocView, docPage, setMarkupDoc, loadDocs, openLinkedDoc, startPin, savePin, peekPin, unpin, confirmPin, armMarkup, stopMarkup, markupClick, openLink, linkReturn, saveLink, deleteLink, hitLink, reloadLinks, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 

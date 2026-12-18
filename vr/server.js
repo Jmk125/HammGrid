@@ -127,7 +127,7 @@ async function hgGetBuffer(apiPath) {
     if (up.statusCode === 401 && attempt === 0) { up.resume(); hgCookie = null; continue; }
     const chunks = [];
     for await (const c of up) chunks.push(c);
-    return { status: up.statusCode, buf: Buffer.concat(chunks) };
+    return { status: up.statusCode, buf: Buffer.concat(chunks), type: String(up.headers['content-type'] || '') };
   }
   return { status: 401, buf: Buffer.alloc(0) };
 }
@@ -174,6 +174,60 @@ async function pdfBuffer(versionId) {
   if (pdfCache.size > 6) pdfCache.delete(pdfCache.keys().next().value);
   return r.buf;
 }
+// Documents (RFIs, submittals, specs...): any page of a document version, whole or as a sharp tile.
+const docCache = new Map();
+async function docBuffer(versionId) {
+  if (docCache.has(versionId)) { const b = docCache.get(versionId); docCache.delete(versionId); docCache.set(versionId, b); return b; }
+  const r = await hgGetBuffer(`/document-versions/${versionId}/pdf`);
+  if (r.status !== 200) return null;
+  const t = r.type.toLowerCase();
+  const ft = t.includes('pdf') ? 'pdf' : t.includes('png') ? 'png' : t.includes('webp') ? 'webp' : t.includes('gif') ? 'gif' : t.includes('bmp') ? 'bmp' : t.includes('tif') ? 'tiff' : t.includes('jp') ? 'jpg' : 'pdf';
+  const b = { buf: r.buf, ft };
+  docCache.set(versionId, b);
+  if (docCache.size > 4) docCache.delete(docCache.keys().next().value);
+  return b;
+}
+function pyRun(code, args, input) {
+  return new Promise((resolve, reject) => {
+    const py = spawn(process.env.PYTHON_PATH || 'python', ['-I', '-c', code, ...args.map(String)]);
+    const chunks = [];
+    py.stdout.on('data', (d) => chunks.push(d));
+    py.on('error', reject);
+    py.on('close', (c) => { const out = Buffer.concat(chunks); if (c === 0 && out.length) resolve(out); else reject(new Error('render failed')); });
+    py.stdin.on('error', () => {});
+    py.stdin.end(input);
+  });
+}
+const DOC_HEAD = 'import sys,fitz\nfitz.TOOLS.mupdf_display_errors(False)\nft=sys.argv[1]\npg=int(sys.argv[2])\nd=fitz.open(stream=sys.stdin.buffer.read(),filetype=ft)\npg=max(1,min(pg,len(d)))\np=d[pg-1]\nr=p.rect\n';
+const DOC_INFO = DOC_HEAD + 'print(len(d),r.width,r.height)';
+const DOC_TILE = DOC_HEAD + 'fx,fy,fw,fh,px=map(float,sys.argv[3:8])\nc=fitz.Rect(r.x0+fx*r.width,r.y0+fy*r.height,r.x0+(fx+fw)*r.width,r.y0+(fy+fh)*r.height)\nz=px/c.width\npm=p.get_pixmap(matrix=fitz.Matrix(z,z),clip=c,alpha=False)\nsys.stdout.buffer.write(pm.tobytes("png"))';
+let docBusy = Promise.resolve();
+function docJob(fn) { const run = docBusy.then(fn, fn); docBusy = run.catch(() => {}); return run; }
+async function docHandler(res, kind, versionId, query) {
+  try {
+    if (!hgCfg) { res.writeHead(503).end(); return; }
+    const q = new URLSearchParams(query);
+    const page = Math.max(1, parseInt(q.get('page') || '1', 10) || 1);
+    const doc = await docBuffer(versionId);
+    if (!doc) { res.writeHead(404).end(); return; }
+    if (kind === 'info') {
+      const out = await docJob(() => pyRun(DOC_INFO, [doc.ft, page], doc.buf));
+      const [pages, w, h] = String(out).trim().split(/\s+/).map(Number);
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ pages, w, h }));
+      return;
+    }
+    let [fx, fy, fw, fh, px] = kind === 'page' ? [0, 0, 1, 1, Number(q.get('px') || 3072)] : ['x', 'y', 'w', 'h', 'px'].map((k) => Number(q.get(k)));
+    if (![fx, fy, fw, fh, px].every(Number.isFinite) || fw <= 0 || fh <= 0) { res.writeHead(400).end(); return; }
+    fx = Math.max(0, Math.min(1, fx)); fy = Math.max(0, Math.min(1, fy));
+    fw = Math.min(fw, 1 - fx); fh = Math.min(fh, 1 - fy);
+    px = Math.max(256, Math.min(4096, Math.round(px)));
+    const png = await docJob(() => pyRun(DOC_TILE, [doc.ft, page, fx, fy, fw, fh, px], doc.buf));
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }).end(png);
+  } catch (err) {
+    res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(err.message || err) }));
+  }
+}
+
 let tileBusy = Promise.resolve();
 function renderTile(buf, fx, fy, fw, fh, px) {
   const job = () => new Promise((resolve, reject) => {
@@ -221,6 +275,8 @@ function handler(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ configured: Boolean(hgCfg) }));
     return;
   }
+  const dm = urlPath.match(/^\/vr\/doc\/(info|page|tile)\/(\d+)$/);
+  if (dm) { docHandler(res, dm[1], dm[2], req.url.split('?')[1] || ''); return; }
   const tl = urlPath.match(/^\/vr\/tile\/(\d+)$/);
   if (tl) { tileHandler(res, tl[1], req.url.split('?')[1] || ''); return; }
   const ps = urlPath.match(/^\/vr\/page-size\/(\d+)$/);
