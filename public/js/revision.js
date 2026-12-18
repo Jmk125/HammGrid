@@ -536,6 +536,29 @@ async function removeSheet(id) {
   await loadStaged();
 }
 
+document.getElementById('remove-selected-btn').addEventListener('click', async () => {
+  const ids = checkedIds();
+  if (ids.length === 0) return showToast('Tick the sheets to remove first.', 'error');
+  const ok = await confirmModal({
+    title: `Remove ${ids.length} sheet(s)?`,
+    message: `This removes ${ids.length} ticked sheet(s) from the batch. This cannot be undone.`,
+    confirmLabel: 'Remove',
+    danger: true,
+  });
+  if (!ok) return;
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      await api('DELETE', `/api/staged-sheets/${id}`);
+    } catch (err) {
+      failed++;
+    }
+  }
+  await loadStaged();
+  if (failed) showToast(`Removed ${ids.length - failed}; ${failed} failed.`, 'error');
+  else showToast(`Removed ${ids.length} sheet(s).`, 'success');
+});
+
 document.getElementById('select-all').addEventListener('change', (e) => {
   document.querySelectorAll('.row-check').forEach((el) => (el.checked = e.target.checked));
   syncRefSheetToSelection();
