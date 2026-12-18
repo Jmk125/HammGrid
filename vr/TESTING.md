@@ -74,7 +74,7 @@ console errors. **Nothing below has been tried in a headset.**
 
 On the PC, open `https://localhost:8443/pad.html` (accept the certificate warning once), and keep that tab open and in front. Then open `/room.html` in the headset. The pad page should say "Headset connected", and the nav bar should say "PC mouse/keyboard: on".
 
-- [ ] Click the big box on the PC page to capture the mouse. Esc releases it.
+- [ ] Click the big box on the PC page to capture the mouse. F8 releases it (Esc now goes to the headset: it stops a take-off). The page goes fullscreen while captured.
 - [ ] Look at a window in the headset and move the mouse. Does the cursor jump to the window you are looking at, then move smoothly?
 - [ ] Is the speed right? Too fast or too slow? (Tell me and I will change it.)
 - [ ] Left click presses buttons. Does it feel as good as the controller trigger?
@@ -138,7 +138,7 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 
 - [ ] On the PC open `https://localhost:8443/pad.html` and press `Share screen / window to the headset`. Pick the whole screen or just the Excel window.
 - [ ] In the headset, nav bar > `PC screen` opens a window showing it (a second press just selects the existing one). Make it bigger with `+` or the Up arrow while holding MOVE. Move, resize and Follow like any window.
-- [ ] To type into Excel: press `Esc` on the pad page (releases the VR mouse), click into Excel and work normally. You see your real cursor in the window. To get the VR mouse back, click the pad page and then its box. Typing into the PC screen window from the headset is not possible (a web page cannot drive the OS).
+- [ ] To type into Excel: press `F8` on the pad page (releases the VR mouse), click into Excel and work normally. You see your real cursor in the window. To get the VR mouse back, click the pad page and then its box. Typing into the PC screen window from the headset is not possible (a web page cannot drive the OS).
 - [ ] Reload the headset page: the screen reappears by itself while the PC page is still sharing. `Stop sharing` (or ending the share from the browser bar) blanks the window.
 - [ ] If the window stays on "No PC screen yet" with sharing on, Windows Firewall is probably blocking the browser's UDP: allow the browser on Private networks.
 - [ ] Not built yet: audio, clipboard sharing, editing scale zones, middle-mouse precision cursor, .
@@ -167,7 +167,7 @@ A web page cannot move the Windows cursor, so this uses a small helper you start
 
 - [ ] On the PC, double-click `vr\pc-control.bat` (a console window opens; closing it or Ctrl+C stops it). It prints `Connected to the VR server`. Keep the pad page and screen share going as before. The PC screen window's title then reads `mouse: room (click the screen = PC)`.
 - [ ] In the headset, click on the PC screen window where you want to work (say a cell in Excel). The mouse and keyboard go to the PC and the PC cursor lands where you clicked in the picture (when you shared the whole screen; sharing a single window only hands over the mouse). Click once more with the real mouse to focus the cell, then type as normal. The title reads `mouse: PC (Ctrl+Alt+P = back to room)`.
-- [ ] Press `Ctrl+Alt+P` on the keyboard: the pad page comes to the front and the mouse and keyboard steer the room again. Pressing it again flips to the PC (releasing the mouse where it was). Esc on the pad page also releases the mouse, as before.
+- [ ] Press `Ctrl+Alt+P` on the keyboard: the pad page comes to the front and the mouse and keyboard steer the room again. Pressing it again flips to the PC (releasing the mouse where it was). F8 on the pad page also releases the mouse.
 - [ ] Safety: the helper never clicks or types for you (its only keypress is F24, sent to the pad page), only accepts connections from this PC, and does nothing unless you started it.
 - [ ] If the pad page does not come forward on Ctrl+Alt+P, check its tab title still contains "PC mouse and keyboard" and the browser window is not minimized to the tray. If the cursor lands in the wrong place, you probably shared a second monitor; it assumes the main one.
 - [ ] Not built yet: audio and clipboard sharing, editing scale zones, flags on documents.
@@ -193,3 +193,11 @@ A web page cannot move the Windows cursor, so this uses a small helper you start
 - [ ] Markup to document: select a markup, Take-offs > Markups > `Link document...`; click the selected markup again to open the document (`Return` comes back). Unlink / Change... also there.
 - [ ] Pinned details: Markups > Links... > `Pin detail` jumps to the linked sheet; click two corners around the part to keep. Then `Peek` shows the saved image, clicking the link opens the sheet at that spot, `Confirm` after a revision, `Unpin`.
 - [ ] Not built yet: pasting one pin onto several links, hover-peek on the drawing (use Peek), editing scale zones, audio and clipboard sharing for the PC screen.
+
+## 24. Esc, right-click stop, performance
+
+- [ ] While the PC mouse is captured, Esc now reaches the room: with a take-off armed it cancels the current trace, and pressed again stops the take-off. (The pad page goes fullscreen while captured; F8 or Ctrl+Alt+P releases.)
+- [ ] Right-click without dragging on a drawing does the same as Esc (cancel the trace, then stop the tool). Right-drag still pans.
+- [ ] Nav bar `Perf` button shows fps, worst frame time, texture count and heap size. On Quest you want ~72 fps. Tell me the numbers if it flickers.
+- [ ] Layered surfaces (drawing, take-offs overlay, video) are spread apart and the near plane is 10 cm, to stop the flicker that shimmering depth can cause.
+- [ ] Only the last 6 drawings' big textures are kept; older ones are dropped and reloaded on demand.

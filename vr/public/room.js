@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import * as TK from './takeoff.js';
 import '/vendor/takeoffFormulaCore.js';
-import { SHEETS, TAKEOFFS, DOCS, FLAGS, sheetCanvas, dataState, useRealSheets, setImageLoadedHandler, hgImage, thumbUrl, previewUrl } from './charts.js';
+import { SHEETS, TAKEOFFS, DOCS, FLAGS, sheetCanvas, dataState, useRealSheets, setImageLoadedHandler, hgImage, hgForget, thumbUrl, previewUrl } from './charts.js';
 
 const TB = 110; // title bar height in canvas px
 const STRIP = 100; // sheet control strip height
@@ -42,7 +42,7 @@ document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0a1f33);
-const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 60);
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 60);
 camera.position.set(0, 1.3, 0);
 // Environment: the HammGrid login-screen look. A light-blue grid on a blue floor that
 // fades into a darker blue, under a dark-blue gradient sky. All drawn, no textures.
@@ -1141,6 +1141,7 @@ function drawNav(w, g) {
     ['Wall', () => preset('wall')],
     ['Save', saveLayout],
     ['Passthrough', () => setPassthrough(!app.passthrough), app.passthrough],
+    ['Perf', () => { app.perf = !app.perf; w.dirty = true; }, app.perf],
     ['Hide', () => setNavHidden(true)],
   ];
   const bw = (w.cw - 24) / spec.length;
@@ -1154,6 +1155,7 @@ function drawNav(w, g) {
   g.fillStyle = '#5b6479';
   for (let i = 0; i < 3; i++) { rrect(g, 24, 164 + i * 16, 44, 8, 4); g.fill(); }
   txt(g, `Driving: ${describe(sel)}   |   ${app.status}`, 90, 200, 36, '#9fd0ff');
+  if (app.perf && app.perfText) txt(g, app.perfText, w.cw - 380, 120, 30, '#ffd166', true, 'right');
   txt(g, app.pads > 0 ? 'PC mouse/keyboard: on' : 'PC mouse/keyboard: off', w.cw - 360, 198, 32, app.pads > 0 ? '#7fe08a' : '#7d8596', false, 'right');
   btn(w, g, w.cw - 330, 152, 306, 60, 'Reset bar', () => resetNav(), { size: 32 });
 }
@@ -1484,10 +1486,22 @@ function boxSelect(p) {
   markOverlays();
 }
 
+// Esc and a right-click without dragging do the same thing: undo the current step, else stop the tool.
+function stopToolOrTrace() {
+  const tk = app.tk;
+  if (tk.armedId) { cancelTrace(); return true; }
+  if (tk.boxTool) { tk.mk.tool = null; tk.boxTool = null; tk.boxStart = null; tk.assembly = null; setStatus('Stopped.'); markAll(); markOverlays(); return true; }
+  return false;
+}
+
 function endPan(src) {
   const p = app.pan;
   if (!p || (src && p.src !== src)) return;
   app.pan = null;
+  if (p.rc && p.win.view) {
+    const q = uvToPane(p.win, app.cursor.u, app.cursor.v);
+    if (app.cursor.win === p.win && Math.hypot(q.px - p.rc.px, q.py - p.rc.py) < 16) { stopToolOrTrace(); return; }
+  }
   if (p.mk && p.moved) { finishMarkupDrag(p); return; }
   if (p.boxSel && p.moved) { boxSelect(p); return; }
   if (p.sel && !p.moved) selectAt(p.win);
@@ -1526,16 +1540,16 @@ function ensurePane(w) {
   if (w.pane) return;
   w.pane = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
-    new THREE.ShaderMaterial({ uniforms: { uMap: { value: null }, uHi: { value: null }, uHiRect: { value: new THREE.Vector4() }, uHiOn: { value: 0 }, uRepeat: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() } }, vertexShader: PANE_VERT, fragmentShader: PANE_FRAG }),
+    new THREE.ShaderMaterial({ uniforms: { uMap: { value: null }, uHi: { value: null }, uHiRect: { value: new THREE.Vector4() }, uHiOn: { value: 0 }, uRepeat: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() } }, vertexShader: PANE_VERT, fragmentShader: PANE_FRAG, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }),
   );
-  w.pane.position.z = 0.0015;
+  w.pane.position.z = 0.004;
   w.overCanvas = document.createElement('canvas');
   w.overCanvas.width = OVER_W;
   w.overCanvas.height = OVER_H;
   w.overTex = new THREE.CanvasTexture(w.overCanvas);
   w.overTex.colorSpace = THREE.SRGBColorSpace;
-  w.over = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: w.overTex, transparent: true, depthWrite: false }));
-  w.over.position.z = 0.0025;
+  w.over = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: w.overTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+  w.over.position.z = 0.008;
   w.group.add(w.pane, w.over);
   layoutPane(w);
 }
@@ -1547,6 +1561,19 @@ function layoutPane(w) {
   for (const m of [w.pane, w.over]) {
     m.scale.set(w.width, (h * PANE_H) / w.ch, 1);
     m.position.y = yc;
+  }
+}
+
+// The headset has little memory: keep only the last few drawings' big textures, drop the rest.
+function evictBaseTex(justAdded) {
+  const inUse = new Set([justAdded]);
+  for (const w of app.wins) if (w.kind === 'drawings' && w.mode === 'sheet') inUse.add(sdKey(winSheet(w)));
+  for (const [k, t] of baseTex) {
+    if (baseTex.size <= 6) break;
+    if (inUse.has(k)) continue;
+    t.dispose();
+    if (t.userData.url) hgForget(t.userData.url);
+    baseTex.delete(k);
   }
 }
 
@@ -1562,7 +1589,9 @@ function baseTexture(s, idx) {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
   t.needsUpdate = true;
+  t.userData.url = s.doc ? `/vr/doc/page/${s.docVersionId}?page=${s.page}&px=3072` : previewUrl(s);
   baseTex.set(key, t);
+  evictBaseTex(key);
   return t;
 }
 
@@ -3793,7 +3822,7 @@ function click(src, ctrl, button = 0) {
   // Everywhere else, or with Alt held, it steers the window itself.
   if (r.pane && !(app.mods.alt && src !== 'ctrl')) {
     if (button === 1 && (app.tk.armedId || app.tk.boxTool) && src !== 'ctrl' && isGaze()) { app.precision = true; setStatus('Precision cursor: slow while the middle button is held.'); }
-    else if (button === 1 || button === 2) startPan(c.win, src, false);
+    else if (button === 1 || button === 2) { startPan(c.win, src, false); if (button === 2 && app.pan && (app.tk.armedId || app.tk.boxTool)) { const q = uvToPane(c.win, c.u, c.v); app.pan.rc = { px: q.px, py: q.py }; } }
     else if (app.tk.armedId || app.tk.boxTool) paneClick(c.win);
     else if (app.mods.ctrl && src !== 'ctrl') selectAt(c.win);
     else startPan(c.win, src, true); // a click without a drag selects the shape under the cursor
@@ -4110,7 +4139,7 @@ function updateScreenWin(w) {
   if (!w.vid) {
     if (!show) return;
     w.vid = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: screenState.tex, toneMapped: false }));
-    w.vid.position.z = 0.0015;
+    w.vid.position.z = 0.004;
     w.group.add(w.vid);
   }
   w.vid.visible = !!show;
@@ -4291,9 +4320,20 @@ setImageLoadedHandler(markAll);
 loadHammGrid();
 
 let last = 0;
+let perfN = 0, perfT = 0, perfWorst = 0;
 renderer.setAnimationLoop((time) => {
   const dt = Math.min((time - last) / 1000, 0.1);
+  if (last) { perfN++; perfWorst = Math.max(perfWorst, time - last); }
   last = time;
+  if (!perfT) perfT = time;
+  if (time - perfT >= 1000) {
+    if (app.perf) {
+      const mem = performance.memory ? `  heap ${Math.round(performance.memory.usedJSHeapSize / 1048576)}MB` : '';
+      app.perfText = `${Math.round((perfN * 1000) / (time - perfT))} fps  worst ${Math.round(perfWorst)}ms  tex ${renderer.info.memory.textures}${mem}`;
+      app.nav.dirty = true;
+    }
+    perfN = 0; perfWorst = 0; perfT = time;
+  }
   if (!renderer.xr.isPresenting) {
     const r = 1.4 * dt;
     if (keys.has('ArrowLeft')) yaw += r;

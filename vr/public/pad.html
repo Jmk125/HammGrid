@@ -31,7 +31,7 @@
   <div id="area">
     <h1 id="title">Click here to send this PC's mouse to the headset</h1>
     <p>While captured, mouse movement, clicks and the wheel go to the headset's cursor.<br>
-       Press <kbd>Esc</kbd> to release the mouse. Typing goes to the headset whenever this page is in front.</p>
+       Press <kbd>F8</kbd> to release the mouse (Esc goes to the headset, e.g. to stop a take-off). Typing goes to the headset whenever this page is in front.</p>
     <p>Left button: click, place points, drag a window by its title bar. Middle or right button: pan the drawing. Wheel: zoom the drawing.
        Hold <kbd>Alt</kbd> to steer the window instead of the drawing. <kbd>Shift</kbd> snaps to 45 degrees.</p>
     <p>In the headset, look at the window you want, move the mouse, and click. Click a text box, then type.</p>
@@ -39,7 +39,7 @@
   <div id="share">
     <button id="shareBtn">Share screen / window to the headset</button>
     <p id="shareNote">Pick the whole screen or just one window (Excel, say). It shows up in the headset as a "PC screen" window.
-       To use Excel with the real mouse and keyboard, press <kbd>Esc</kbd> here and click into Excel. To return to the headset mouse, click back on this page and then in the box above.</p>
+       To use Excel with the real mouse and keyboard, press <kbd>F8</kbd> here and click into Excel. To return to the headset mouse, click back on this page and then in the box above.</p>
   </div>
   <div id="conn"><span class="dot" id="dot"></span><span id="connText">Connecting...</span></div>
   <div id="last"></div>
@@ -81,11 +81,25 @@ function send(obj) {
 }
 
 const locked = () => document.pointerLockElement === area;
-area.addEventListener('click', () => { if (!locked()) area.requestPointerLock(); });
+// Capturing also goes fullscreen with Esc locked to this page (Chrome only allows that in fullscreen),
+// so Esc reaches the headset (stops a take-off) instead of releasing the mouse. F8 releases instead.
+async function capture() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    if (navigator.keyboard && navigator.keyboard.lock) await navigator.keyboard.lock(['Escape']);
+  } catch (e) { /* fall back: Esc releases the mouse like before */ }
+  area.requestPointerLock();
+}
+function uncapture() {
+  try { if (navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock(); } catch (e) { /* ignore */ }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+area.addEventListener('click', () => { if (!locked()) capture(); });
 document.addEventListener('pointerlockchange', () => {
   send({ t: 'pcc', k: 'lock', v: locked() }); // the headset and the helper show / use which side has the mouse
   area.classList.toggle('on', locked());
-  title.textContent = locked() ? 'Mouse captured. Esc to release.' : "Click here to send this PC's mouse to the headset";
+  if (!locked()) uncapture();
+  title.textContent = locked() ? 'Mouse captured. F8 to release (Esc goes to the headset).' : "Click here to send this PC's mouse to the headset";
 });
 
 // Mouse movement is batched so a fast mouse does not flood the connection.
@@ -118,16 +132,16 @@ function onPcc(m) {
 
 function keyMsg(e, down) {
   if (e.key === 'F24') { // the helper presses this to take the mouse back for the headset
-    if (down && controls > 0 && !locked()) area.requestPointerLock();
+    if (down && controls > 0 && !locked()) capture();
     e.preventDefault();
     return;
   }
+  if (e.key === 'F8' && locked()) { if (down) document.exitPointerLock(); e.preventDefault(); return; }
   sendMods(e); // Shift, Ctrl and Alt state is what the headset needs for snapping and window-vs-drawing control
   if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt') { if (e.key === 'Alt') e.preventDefault(); return; }
   const undoKey = e.ctrlKey && !e.altKey && !e.metaKey && (e.key === 'z' || e.key === 'Z');
   // Leave other browser shortcuts alone (Ctrl+R, F5, Alt+Tab and so on).
   if (!undoKey && (e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key))) return;
-  if (e.key === 'Escape' && locked()) return; // the browser uses Esc to release the mouse
   send({ t: 'key', key: e.key, down, ...mods(e) });
   if (down) last.textContent = `key: ${e.key === ' ' ? 'Space' : e.key}`;
   e.preventDefault();

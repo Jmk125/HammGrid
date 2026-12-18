@@ -65,6 +65,15 @@ export function hgImage(url) {
   return e.ok ? e.img : null;
 }
 
+// Let go of a big image once its texture has been evicted (the Quest has limited memory).
+export function hgForget(url) {
+  const e = imgCache.get(url);
+  if (!e) return;
+  imgCache.delete(url);
+  e.img.onload = null;
+  e.img.src = '';
+}
+
 export const thumbUrl = (s) => `/hg/sheet-versions/${s.versionId}/thumb`;
 export const previewUrl = (s) => `/hg/sheet-versions/${s.versionId}/preview`;
 
