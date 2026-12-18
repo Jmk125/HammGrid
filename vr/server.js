@@ -156,6 +156,53 @@ async function pageSizeHandler(res, versionId) {
   }
 }
 
+
+// Sharp tile of a sheet: renders just the visible fraction of the PDF at high resolution
+// (PyMuPDF), so deep zoom stays crisp instead of stretching the 4000px preview.
+const pdfCache = new Map();
+async function pdfBuffer(versionId) {
+  if (pdfCache.has(versionId)) { const b = pdfCache.get(versionId); pdfCache.delete(versionId); pdfCache.set(versionId, b); return b; }
+  const r = await hgGetBuffer(`/sheet-versions/${versionId}/pdf`);
+  if (r.status !== 200) return null;
+  pdfCache.set(versionId, r.buf);
+  if (pdfCache.size > 6) pdfCache.delete(pdfCache.keys().next().value);
+  return r.buf;
+}
+let tileBusy = Promise.resolve();
+function renderTile(buf, fx, fy, fw, fh, px) {
+  const job = () => new Promise((resolve, reject) => {
+    const code = 'import sys,fitz\nfitz.TOOLS.mupdf_display_errors(False)\nfx,fy,fw,fh,px=map(float,sys.argv[1:6])\nd=fitz.open(stream=sys.stdin.buffer.read(),filetype="pdf")\np=d[0]\nr=p.rect\nc=fitz.Rect(r.x0+fx*r.width,r.y0+fy*r.height,r.x0+(fx+fw)*r.width,r.y0+(fy+fh)*r.height)\nz=px/c.width\npm=p.get_pixmap(matrix=fitz.Matrix(z,z),clip=c,alpha=False)\nsys.stdout.buffer.write(pm.tobytes("png"))';
+    const py = spawn(process.env.PYTHON_PATH || 'python', ['-I', '-c', code, fx, fy, fw, fh, px].map(String));
+    const chunks = [];
+    py.stdout.on('data', (d) => chunks.push(d));
+    py.on('error', reject);
+    py.on('close', (c) => { const out = Buffer.concat(chunks); if (c === 0 && out.length) resolve(out); else reject(new Error('tile render failed')); });
+    py.stdin.on('error', () => {});
+    py.stdin.end(buf);
+  });
+  const run = tileBusy.then(job, job);   // one render at a time (RAM-friendly)
+  tileBusy = run.catch(() => {});
+  return run;
+}
+async function tileHandler(res, versionId, query) {
+  try {
+    if (!hgCfg) { res.writeHead(503).end(); return; }
+    const q = new URLSearchParams(query);
+    const num = (k) => Number(q.get(k));
+    let [fx, fy, fw, fh, px] = ['x', 'y', 'w', 'h', 'px'].map(num);
+    if (![fx, fy, fw, fh, px].every(Number.isFinite) || fw <= 0 || fh <= 0) { res.writeHead(400).end(); return; }
+    fx = Math.max(0, Math.min(1, fx)); fy = Math.max(0, Math.min(1, fy));
+    fw = Math.min(fw, 1 - fx); fh = Math.min(fh, 1 - fy);
+    px = Math.max(256, Math.min(4096, Math.round(px)));
+    const buf = await pdfBuffer(versionId);
+    if (!buf) { res.writeHead(404).end(); return; }
+    const png = await renderTile(buf, fx, fy, fw, fh, px);
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' }).end(png);
+  } catch (err) {
+    res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(err.message || err) }));
+  }
+}
+
 function handler(req, res) {
   let urlPath;
   try {
@@ -168,6 +215,8 @@ function handler(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ configured: Boolean(hgCfg) }));
     return;
   }
+  const tl = urlPath.match(/^\/vr\/tile\/(\d+)$/);
+  if (tl) { tileHandler(res, tl[1], req.url.split('?')[1] || ''); return; }
   const ps = urlPath.match(/^\/vr\/page-size\/(\d+)$/);
   if (ps) { pageSizeHandler(res, ps[1]); return; }
   if (urlPath.startsWith('/hg/')) {

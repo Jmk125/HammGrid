@@ -104,7 +104,7 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] New item: name, type, colour, marker shape (count), and Advanced options (output formula, label, properties). The pane shows the formula result with the raw take-off in brackets, like HammGrid.
 - [ ] Click a shape on the drawing (no drag) to select it: Continue, Subtract (area), Delete shape. Ctrl+Z / Ctrl+Y undo and redo placements, edits and deletes.
 - [ ] Count items: `Spaced line` with a spacing like `10'` or `1'-3"`, optional Continuous and Count both ends.
-- [ ] Not built yet: assemblies, Omit, multi-select, scale zones editing.
+- [ ] Not built yet: see the list at the end of section 13.
 
 ## 12. Flags and floating panes
 
@@ -112,3 +112,9 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] `Flag` under a drawing (or `F`): click two corners. The Flags window opens the flag so you can add a description, comment and tags, and make it Private or Published. Save writes to HammGrid.
 - [ ] Flags window: This sheet / All sheets, search, click a row to jump the drawing to the flag, pencil to edit. Clicking a flag on the drawing opens it.
 - [ ] Do flags placed in VR show up in HammGrid on the PC, and the other way round?
+
+## 13. Sharp zoom
+
+- [ ] Zoom well into a drawing and stop moving for about half a second. Text and thin lines should sharpen (a high-resolution render of just the visible part is fetched from the VR server). Panning a little keeps the sharp area; panning past its edge falls back to the soft preview until the next sharp render arrives.
+- [ ] Take-off shapes and flags stay lined up with the sharpened drawing.
+- [ ] Not built yet: assemblies, Omit, multi-select, scale zones editing, folders, middle-mouse precision cursor, photos/other markup types, PC-window mirror window.

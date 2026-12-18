@@ -1055,10 +1055,11 @@ function updatePan() {
 // ---------- the drawing area itself: base image on the GPU, take-offs on an overlay ----------
 const PANE_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 const PANE_FRAG = `
-uniform sampler2D uMap; uniform vec2 uRepeat; uniform vec2 uOffset; varying vec2 vUv;
+uniform sampler2D uMap; uniform sampler2D uHi; uniform vec4 uHiRect; uniform float uHiOn; uniform vec2 uRepeat; uniform vec2 uOffset; varying vec2 vUv;
 void main() {
   vec2 t = vUv * uRepeat + uOffset;
   if (t.x < 0.0 || t.x > 1.0 || t.y < 0.0 || t.y > 1.0) { gl_FragColor = vec4(0.09, 0.10, 0.13, 1.0); }
+  else if (uHiOn > 0.5 && t.x >= uHiRect.x && t.x <= uHiRect.z && t.y >= uHiRect.y && t.y <= uHiRect.w) { gl_FragColor = texture2D(uHi, (t - uHiRect.xy) / (uHiRect.zw - uHiRect.xy)); }
   else { gl_FragColor = texture2D(uMap, t); }
   #include <colorspace_fragment>
 }`;
@@ -1070,7 +1071,7 @@ function ensurePane(w) {
   if (w.pane) return;
   w.pane = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
-    new THREE.ShaderMaterial({ uniforms: { uMap: { value: null }, uRepeat: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() } }, vertexShader: PANE_VERT, fragmentShader: PANE_FRAG }),
+    new THREE.ShaderMaterial({ uniforms: { uMap: { value: null }, uHi: { value: null }, uHiRect: { value: new THREE.Vector4() }, uHiOn: { value: 0 }, uRepeat: { value: new THREE.Vector2(1, 1) }, uOffset: { value: new THREE.Vector2() } }, vertexShader: PANE_VERT, fragmentShader: PANE_FRAG }),
   );
   w.pane.position.z = 0.0015;
   w.overCanvas = document.createElement('canvas');
@@ -1110,6 +1111,52 @@ function baseTexture(s, idx) {
   return t;
 }
 
+
+// Sharp deep-zoom: once the view settles zoomed in, ask the VR server for a high-res
+// render of just the visible part (PyMuPDF) and draw it over the stretched preview.
+function updateHi(w, d, now) {
+  const v = w.view;
+  const u = w.pane.material.uniforms;
+  if (!d.sheet.versionId) { u.uHiOn.value = 0; return; }
+  const sig = `${Math.round(v.cx)},${Math.round(v.cy)},${v.zoom.toFixed(4)}`;
+  if (w.hiSig !== sig) { w.hiSig = sig; w.hiSigT = now; }
+  const pw = w.cw / v.zoom, ph = PANE_H / v.zoom;
+  const vis = { x0: Math.max(0, v.cx - pw / 2), y0: Math.max(0, v.cy - ph / 2), x1: Math.min(d.W, v.cx + pw / 2), y1: Math.min(d.H, v.cy + ph / 2) };
+  const hi = w.hi;
+  const covers = hi && hi.key === d.key && hi.x0 <= vis.x0 + 1 && hi.y0 <= vis.y0 + 1 && hi.x1 >= vis.x1 - 1 && hi.y1 >= vis.y1 - 1;
+  const sharpEnough = hi && hi.pxPerSheet >= v.zoom * 0.85;
+  if (hi && hi.key === d.key && hi.tex) {
+    u.uHi.value = hi.tex;
+    u.uHiRect.value.set(hi.x0 / d.W, 1 - hi.y1 / d.H, hi.x1 / d.W, 1 - hi.y0 / d.H);
+    u.uHiOn.value = 1;
+  } else u.uHiOn.value = 0;
+  if (v.zoom < v.fit * 1.3) return;
+  if (covers && sharpEnough) return;
+  if (w.hiLoading || now - w.hiSigT < 400) return;
+  const padX = pw * 0.15, padY = ph * 0.15;
+  const x0 = Math.max(0, vis.x0 - padX), y0 = Math.max(0, vis.y0 - padY), x1 = Math.min(d.W, vis.x1 + padX), y1 = Math.min(d.H, vis.y1 + padY);
+  const px = Math.min(4096, Math.round((x1 - x0) * v.zoom * (OVER_W > 0 ? 1 : 1)));
+  if (px < 256) return;
+  w.hiLoading = true;
+  const key = d.key;
+  const url = `/vr/tile/${d.sheet.versionId}?x=${x0 / d.W}&y=${y0 / d.H}&w=${(x1 - x0) / d.W}&h=${(y1 - y0) / d.H}&px=${px}`;
+  const img = new Image();
+  img.onload = () => {
+    w.hiLoading = false;
+    if (w.hi && w.hi.tex) w.hi.tex.dispose();
+    const tex = new THREE.Texture(img);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.anisotropy = maxAniso;
+    tex.needsUpdate = true;
+    w.hi = { key, tex, x0, y0, x1, y1, pxPerSheet: px / (x1 - x0) };
+    w.hiSigT = performance.now() + 0;
+  };
+  img.onerror = () => { w.hiLoading = false; w.hiSigT = performance.now() + 3000; };
+  img.src = url;
+}
+
 function updatePane(w, now) {
   const show = w.kind === 'drawings' && w.mode === 'sheet' && !w.scaleMenu;
   if (!show) { if (w.pane) { w.pane.visible = false; w.over.visible = false; } return; }
@@ -1131,6 +1178,7 @@ function updatePane(w, now) {
   u.uMap.value = tex;
   u.uRepeat.value.set(pw / d.W, ph / d.H);
   u.uOffset.value.set((v.cx - pw / 2) / d.W, 1 - (v.cy + ph / 2) / d.H);
+  updateHi(w, d, now);
   if (w.overDirty && now - (w.overT || 0) > 40) { w.overDirty = false; w.overT = now; drawOverlay(w, d); }
 }
 
