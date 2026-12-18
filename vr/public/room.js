@@ -418,6 +418,7 @@ function drawSheet(w, g) {
   btn(w, g, 714, TB + 12, 360, STRIP - 24, scaleTxt, () => { w.scaleMenu = !w.scaleMenu; w.dirty = true; }, { size: 34, active: d.state === 'ready' && !d.feetPerInch });
   if (!w.floating) txt(g, `${w.sheetIdx + 1} of ${SHEETS.length}`, 1100, TB + 64, 34, '#c9ced8');
   if (w.id === app.activeSheetWinId) txt(g, 'ACTIVE', 1250, TB + 64, 34, '#f0a030', true);
+  if ((w.linkBack || []).length) { const b = w.linkBack[w.linkBack.length - 1]; btn(w, g, 1420, TB + 12, 520, STRIP - 24, `Return to ${SHEETS[b.idx].number}`, () => linkReturn(w), { size: 34, active: true }); }
   // Which thing the mouse is steering right now: the drawing, or the window.
   const m = w.ctrlMode;
   g.fillStyle = m === 'pane' ? '#1f6b2e' : m === 'window' ? '#1d4f86' : '#2a2f3a';
@@ -1361,6 +1362,7 @@ async function loadSD(d) {
     d.zones = zr.zones || [];
     d.instances = ir.instances || [];
     d.markups = await loadMarkupsFor(d);
+    d.links = await loadLinksFor(d);
     d.state = 'ready';
   } catch (err) {
     d.state = 'error';
@@ -1583,7 +1585,7 @@ function updatePane(w, now) {
   if (w.viewKey !== key) { w.viewKey = key; w.view = null; }
   const tex = d.state === 'ready' ? baseTexture(s, w.sheetIdx) : null;
   if (!tex) { w.pane.visible = false; w.over.visible = false; return; }
-  if (!w.view) { fitSheetView(w, d); w.overDirty = true; }
+  if (!w.view) { fitSheetView(w, d); if (w.restoreView) { Object.assign(w.view, w.restoreView); w.restoreView = null; } w.overDirty = true; }
   if (w.gotoBox) { focusBox(w, d, w.gotoBox, w.floating ? 1.04 : 1.6, w.floating ? 14 : 5); w.gotoBox = null; }
   w.pane.visible = true;
   w.over.visible = true;
@@ -2483,7 +2485,11 @@ function selectAt(w) {
     tk.mkSel = mk ? mk.id : null;
     if (fl) { openFlagForm(findFlagsWin(), fl); setStatus('Flag selected. Edit it in the Flags window.'); }
     else if (mk) { app.tk.flagSel = null; if (mk.type === 'photo') openPhotoViewer(mk); else setStatus(`${mk.type} markup selected. Delete removes it; Take-offs > Markups publishes it.`); }
-    else app.tk.flagSel = null;
+    else {
+      app.tk.flagSel = null;
+      const lk = hitLink(d, pt);
+      if (lk) openLink(w, lk);
+    }
   }
   markAll();
   markOverlays();
@@ -2642,7 +2648,7 @@ function popOut(w, box) {
 }
 
 // ---------- markups: line, arrow, rectangle, cloud, text and photo pins (HammGrid's own markups) ----------
-const MK_TOOLS = [['multiselect', 'Select several'], ['line', 'Line'], ['arrow', 'Arrow'], ['rect', 'Rectangle'], ['cloud-small', 'Cloud'], ['cloud-large', 'Big cloud'], ['text', 'Text'], ['textbox', 'Text box'], ['photo', 'Photo pin']];
+const MK_TOOLS = [['multiselect', 'Select several'], ['link', 'Link to sheet'], ['line', 'Line'], ['arrow', 'Arrow'], ['rect', 'Rectangle'], ['cloud-small', 'Cloud'], ['cloud-large', 'Big cloud'], ['text', 'Text'], ['textbox', 'Text box'], ['photo', 'Photo pin']];
 const MK_COLORS = ['#e11d48', '#2563eb', '#16a34a', '#eab308', '#f97316', '#111827', '#ffffff'];
 const CLOUD_BUMP = { 'cloud-small': 14, 'cloud-large': 30 };
 const PHOTO_COLORS = { empty: '#e11d48', linked: '#2563eb' };
@@ -2667,6 +2673,7 @@ function armMarkup(tool) {
   tk.boxStart = null;
   tk.sel = null; tk.extra.clear();
   if (tool !== 'multiselect') tk.mkMulti.clear();
+  tk.mk.pendingLink = null;
   setStatus(tool === 'multiselect' ? 'Select several: click markups to add or remove them, then Publish or Delete in Take-offs > Markups.' : tool === 'text' ? 'Text: click where it goes (Esc stops).' : tool === 'photo' ? 'Photo pin: click the spot, then click the way the camera faces (Esc stops).' : `${MK_TOOLS.find((t) => t[0] === tool)[1]}: click two points (Esc stops).`);
   markAll();
   markOverlays();
@@ -2721,6 +2728,15 @@ function markupClick(w, d, pt) {
     const bw = Math.abs(pt.x - a.x), bh = Math.abs(pt.y - a.y);
     if (bw < 10 || bh < 10) { setStatus('Too small, dropped.'); return; }
     const geom = { x: Math.min(a.x, pt.x) / d.W, y: Math.min(a.y, pt.y) / d.H, w: bw / d.W, h: bh / d.H };
+    if (tool === 'link') {
+      tk.mk.pendingLink = { d, rect: geom };
+      const tw = app.wins.find((x) => x.kind === 'takeoffs');
+      if (tw) { tw.tmode = 'markups'; tw.mkTab = 'markups'; tw.linkSearch = ''; tw.scroll = 0; tw.dirty = true; }
+      setStatus('Now pick the drawing this link opens (Take-offs > Markups).');
+      markAll();
+      markOverlays();
+      return;
+    }
     if (tool === 'rect') createMarkup(d, 'rect', geom, style);
     else if (tool === 'textbox') createMarkup(d, 'text', { ...geom, text: (tk.mk.text || '').trim() }, { color: tk.mk.color, strokeWidth: 2 });
     else createMarkup(d, 'cloud', geom, { ...style, bumpSize: CLOUD_BUMP[tool] });
@@ -2768,6 +2784,13 @@ function wrapText(c, text, maxW) {
 }
 
 function drawMarkupsOverlay(w, d, c, k, P) {
+  drawLinksOverlay(w, d, c, P);
+  if (app.tk.mk.pendingLink && app.tk.mk.pendingLink.d === d) {
+    const r = app.tk.mk.pendingLink.rect;
+    const [x0, y0] = P({ x: r.x * d.W, y: r.y * d.H });
+    const [x1, y1] = P({ x: (r.x + r.w) * d.W, y: (r.y + r.h) * d.H });
+    c.save(); c.strokeStyle = '#14b8a6'; c.lineWidth = 5; c.setLineDash([10, 6]); c.strokeRect(x0, y0, x1 - x0, y1 - y0); c.restore();
+  }
   const zoom = w.view.zoom * k; // overlay px per sheet unit
   const sel = app.tk.mkSel;
   for (const m of d.markups || []) {
@@ -3002,11 +3025,129 @@ function drawPhoto(w, g) {
   txt(g, `${pv.idx + 1} / ${n}   ${(v.revision_name || pv.name || '').slice(0, 30)}`, w.cw / 2, by + 62, 36, '#dfe6f5', false, 'center');
 }
 
+// ---------- sheet links: callout rectangles that open another drawing ----------
+async function loadLinksFor(d) {
+  try { return (await hgApi('GET', `/projects/${tkPid()}/sheets/${d.sheet.id}/links`)).links || []; } catch (e) { return []; }
+}
+async function reloadLinks(d) { d.links = await loadLinksFor(d); markAll(); markOverlays(); }
+
+function drawLinksOverlay(w, d, c, P) {
+  for (const l of d.links || []) {
+    const r = l.rect || {};
+    if (!(r.w > 0 && r.h > 0)) continue;
+    const [x0, y0] = P({ x: r.x * d.W, y: r.y * d.H });
+    const [x1, y1] = P({ x: (r.x + r.w) * d.W, y: (r.y + r.h) * d.H });
+    if (x1 < 0 || y1 < 0 || x0 > OVER_W || y0 > OVER_H) continue;
+    c.save();
+    c.strokeStyle = l.pin ? '#a855f7' : '#14b8a6';
+    c.fillStyle = l.pin ? 'rgba(168,85,247,0.10)' : 'rgba(20,184,166,0.10)';
+    c.lineWidth = 2.5;
+    c.setLineDash([8, 5]);
+    c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    c.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    if (x1 - x0 > 90 && l.target_sheet_number) { c.setLineDash([]); c.font = 'bold 20px Arial'; c.fillStyle = '#0f766e'; c.fillText(l.target_sheet_number, x0 + 5, y0 + 20); }
+    c.restore();
+  }
+}
+
+function hitLink(d, pt) {
+  let best = null, ba = Infinity;
+  for (const l of d.links || []) {
+    const r = l.rect || {};
+    const x0 = r.x * d.W, y0 = r.y * d.H, x1 = (r.x + r.w) * d.W, y1 = (r.y + r.h) * d.H;
+    if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1 && (x1 - x0) * (y1 - y0) < ba) { best = l; ba = (x1 - x0) * (y1 - y0); }
+  }
+  return best;
+}
+
+function openLink(w, l) {
+  const idx = SHEETS.findIndex((s) => s.id === l.target_sheet_id);
+  if (idx < 0) { setStatus(`Sheet ${l.target_sheet_number || ''} is not in this project list.`); return; }
+  if (w.floating) { setStatus('Open links from a main drawing window, not a pop-out.'); return; }
+  (w.linkBack = w.linkBack || []).push({ idx: w.sheetIdx, view: w.view ? { ...w.view } : null });
+  w.sheetIdx = idx;
+  w.view = null;
+  setStatus(`Opened ${l.target_sheet_number || 'the linked sheet'}. Use Return (top bar) to go back.`);
+  markAll();
+  markOverlays();
+}
+function linkReturn(w) {
+  const b = (w.linkBack || []).pop();
+  if (!b) return;
+  w.sheetIdx = b.idx;
+  w.view = null;
+  w.restoreView = b.view;
+  markAll();
+  markOverlays();
+}
+
+async function saveLink(d, target) {
+  const pl = app.tk.mk.pendingLink;
+  if (!pl) return;
+  try {
+    await hgApi('POST', `/projects/${tkPid()}/sheets/${d.sheet.id}/links`, { target_sheet_id: target.id, rect: pl.rect });
+    app.tk.mk.pendingLink = null;
+    await reloadLinks(d);
+    setStatus(`Linked to ${target.number}. Click inside the dashed box to open it.`);
+  } catch (err) { setStatus(`Could not add the link: ${err.message}`); }
+}
+async function deleteLink(d, l) {
+  try { await hgApi('DELETE', `/projects/${tkPid()}/sheets/${d.sheet.id}/links/${l.id}`); await reloadLinks(d); setStatus('Link deleted.'); } catch (err) { setStatus(`Could not delete the link: ${err.message}`); }
+}
+
+function drawLinkPicker(w, g, d) {
+  txt(g, 'Link to which drawing?', 40, TB + 70, 46, '#fff', true);
+  txt(g, 'The dashed box you drew will open it. Pick a sheet:', 40, TB + 118, 28, '#9aa3b5');
+  field(w, g, 'linkSearch', 24, TB + 140, w.cw - 48, 80, 'Search sheet number or title...', 36);
+  const q = (w.linkSearch || '').trim().toLowerCase();
+  const list = SHEETS.filter((s) => s.id !== d.sheet.id && (!q || `${s.number} ${s.title}`.toLowerCase().includes(q)));
+  const rowH = 84, y0 = TB + 240;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, list.length - room)));
+  list.slice(w.scroll, w.scroll + room).forEach((s, i) => {
+    const y = y0 + i * rowH;
+    btn(w, g, 24, y, w.cw - 48, rowH - 8, '', () => saveLink(d, s));
+    txt(g, s.number, 48, y + 50, 34, '#f0a030', true);
+    txt(g, String(s.title || '').slice(0, 40), 230, y + 50, 30, '#fff');
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 300, 92, 'Cancel', () => { app.tk.mk.pendingLink = null; w.dirty = true; markOverlays(); }, { size: 36 });
+  btn(w, g, w.cw - 380, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 34 });
+  btn(w, g, w.cw - 220, by, 190, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 34 });
+}
+
+function drawLinksList(w, g, d) {
+  txt(g, 'Links on this sheet', 40, TB + 70, 46, '#fff', true);
+  txt(g, 'Click a dashed box on the drawing to open it. Manual links can be deleted here.', 40, TB + 118, 26, '#9aa3b5');
+  const list = d ? (d.links || []) : [];
+  const rowH = 92, y0 = TB + 150;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 130) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, list.length - room)));
+  if (!list.length) txt(g, 'No links on this sheet.', 40, y0 + 50, 32, '#7d8596');
+  list.slice(w.scroll, w.scroll + room).forEach((l, i) => {
+    const y = y0 + i * rowH;
+    const win = activeWin();
+    btn(w, g, 24, y, w.cw - 24 - 48 - (l.link_type === 'manual' ? 250 : 0), rowH - 8, '', () => { if (win) openLink(win, l); });
+    txt(g, `${l.target_sheet_number || '?'}  ${String(l.target_title || '').slice(0, 30)}`, 48, y + 40, 32, '#fff');
+    txt(g, `${l.link_type === 'manual' ? 'manual' : 'auto'}${l.pin ? '  (pinned detail)' : ''}${l.label ? '  ' + l.label : ''}`.slice(0, 48), 48, y + 72, 24, '#9fd0ff');
+    if (l.link_type === 'manual') {
+      const confirm = w.linkDel === l.id;
+      btn(w, g, w.cw - 24 - 240, y, 240, rowH - 8, confirm ? 'Really?' : 'Delete', () => { if (confirm) { w.linkDel = null; deleteLink(d, l); } else { w.linkDel = l.id; w.dirty = true; } }, { size: 32, active: confirm });
+    }
+  });
+  const by = w.ch - 112;
+  btn(w, g, w.cw - 540, by, 150, 92, 'Back', () => { w.mkTab = 'markups'; w.scroll = 0; w.dirty = true; }, { size: 36 });
+  btn(w, g, w.cw - 380, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 34 });
+  btn(w, g, w.cw - 220, by, 190, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 34 });
+}
+
 // ---- Take-offs window > Markups ----
 function drawMarkupsPanel(w, g) {
   const tk = app.tk;
   const a = activeWin();
   const d = a ? winSD(a) : null;
+  if (d && tk.mk.pendingLink) return drawLinkPicker(w, g, d);
+  if (w.mkTab === 'links') return drawLinksList(w, g, d);
   const sel = d ? mkSelected(d) : null;
   txt(g, 'Markups', 40, TB + 70, 50, '#fff', true);
   txt(g, 'HammGrid markups, private to you until published.', 40, TB + 118, 28, '#9aa3b5');
@@ -3080,6 +3221,7 @@ function drawMarkupsPanel(w, g) {
     if (!w.mkConfirm) btn(w, g, 400, by, 220, 92, 'Delete', () => { w.mkConfirm = true; w.dirty = true; }, { size: 36 });
     else btn(w, g, 400, by, 300, 92, 'Really delete?', () => { w.mkConfirm = false; deleteMarkup(); }, { size: 32, active: true });
   }
+  btn(w, g, w.cw - 780, by, 220, 92, 'Links...', () => { w.mkTab = 'links'; w.scroll = 0; w.dirty = true; }, { size: 32 });
   btn(w, g, w.cw - 540, by, 150, 92, 'Back', () => { w.tmode = 'list'; w.dirty = true; }, { size: 36 });
   btn(w, g, w.cw - 380, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 34 });
   btn(w, g, w.cw - 220, by, 190, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 34 });
@@ -3892,7 +4034,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 app.fn = {
-    armMarkup, stopMarkup, markupClick, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+    armMarkup, stopMarkup, markupClick, openLink, linkReturn, saveLink, deleteLink, hitLink, reloadLinks, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 
