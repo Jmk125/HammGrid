@@ -117,6 +117,7 @@ const app = {
   lastCtrl: null,
   mouse: { x: 0, y: 0, have: false },
   precision: false,
+  lens: false, // hold M: magnifier lens on the drawing
   gaze: { win: null, dwell: 0, hit: null },
   loadedFromSave: false,
   status: 'Ready.',
@@ -1655,7 +1656,43 @@ function drawOverlay(w, d) {
     c.fillStyle = '#fff';
     c.fillText(label, 48, 54);
   }
+  if (app.lens && app.cursor.win === w && app.cursor.paneMode) drawLens(w, d, c, k);
   w.overTex.needsUpdate = true;
+}
+
+// Hold M: a round 3x lens at the cursor (HammGrid's magnifier), so tight snap points can be eyeballed
+// without changing the zoom. Draws from the sharp tile when it covers the spot, else the preview.
+function drawLens(w, d, c, k) {
+  const cp = cursorSheetPoint(w);
+  const tex = w.pane.material.uniforms.uMap.value;
+  if (!cp || !tex || !tex.image) return;
+  const { px, py } = uvToPane(w, app.cursor.u, app.cursor.v);
+  const cx = px * k, cy = py * k;
+  const R = 150;
+  const sr = R / k / 3 / w.view.zoom; // source radius in sheet units
+  let img = tex.image, ox = 0, oy = 0, sx = img.width / d.W, sy = img.height / d.H;
+  const hi = w.hi;
+  if (hi && hi.tex && hi.tex.image && hi.key === d.key && cp.x - sr >= hi.x0 && cp.x + sr <= hi.x1 && cp.y - sr >= hi.y0 && cp.y + sr <= hi.y1) {
+    img = hi.tex.image; ox = hi.x0; oy = hi.y0; sx = img.width / (hi.x1 - hi.x0); sy = img.height / (hi.y1 - hi.y0);
+  }
+  c.save();
+  c.beginPath();
+  c.arc(cx, cy, R, 0, Math.PI * 2);
+  c.fillStyle = '#ffffff';
+  c.fill();
+  c.clip();
+  try { c.drawImage(img, (cp.x - sr - ox) * sx, (cp.y - sr - oy) * sy, 2 * sr * sx, 2 * sr * sy, cx - R, cy - R, 2 * R, 2 * R); } catch (e) { /* image not ready */ }
+  c.restore();
+  c.beginPath();
+  c.arc(cx, cy, R, 0, Math.PI * 2);
+  c.strokeStyle = '#2f8fff';
+  c.lineWidth = 6;
+  c.stroke();
+  c.strokeStyle = 'rgba(225,29,72,0.9)';
+  c.lineWidth = 2;
+  c.beginPath();
+  c.moveTo(cx - 16, cy); c.lineTo(cx + 16, cy); c.moveTo(cx, cy - 16); c.lineTo(cx, cy + 16);
+  c.stroke();
 }
 
 // ---------- formulas (HammGrid's own engine, so VR quantities match the PC) ----------
@@ -2777,7 +2814,7 @@ function updateCursor() {
     setHover(c.win, r ? r.key : null);
     c.paneMode = !!(r && r.pane && !app.mods.alt);
     // keep the rubber band following the cursor while tracing
-    if (c.win.kind === 'drawings' && (app.tk.boxStart || (app.tk.armedId && (app.tk.snap || (app.tk.draft.length && app.tk.draftWin === c.win))))) c.win.overDirty = true;
+    if (c.win.kind === 'drawings' && (app.lens || app.tk.boxStart || (app.tk.armedId && (app.tk.snap || (app.tk.draft.length && app.tk.draftWin === c.win))))) c.win.overDirty = true;
   }
 }
 
@@ -2992,7 +3029,8 @@ window.addEventListener('keydown', (e) => {
   if (takeoffKey(e)) { e.preventDefault(); return; }
   keys.add(e.key);
   if (e.key === 'h' || e.key === 'H') setNavHidden(!app.navHidden);
-  else if (e.key === 'm' || e.key === 'M') { app.gazeMode = !app.gazeMode; setStatus(app.gazeMode ? 'Gaze-warp mouse mode ON (look with arrows).' : 'Desktop pointing mode.'); }
+  else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey) { if (!app.lens) { app.lens = true; markOverlays(); } }
+  else if (e.key === 'g' || e.key === 'G') { app.gazeMode = !app.gazeMode; setStatus(app.gazeMode ? 'Gaze-warp mouse mode ON (look with arrows).' : 'Desktop pointing mode.'); }
   else if (e.key === 'n' || e.key === 'N') newWin('drawings');
   else if (e.key === 'p' || e.key === 'P') setPassthrough(!app.passthrough);
   else if (e.key === 'Delete' && app.selected) closeWin(app.selected);
@@ -3003,7 +3041,8 @@ window.addEventListener('keydown', (e) => {
     if (list.length) select(list[(list.indexOf(app.selected) + 1) % list.length]);
   }
 });
-window.addEventListener('keyup', (e) => { keys.delete(e.key); app.mods = { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }; });
+window.addEventListener('blur', () => { if (app.lens) { app.lens = false; markOverlays(); } });
+window.addEventListener('keyup', (e) => { if ((e.key === 'm' || e.key === 'M') && app.lens) { app.lens = false; markOverlays(); } keys.delete(e.key); app.mods = { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey }; });
 
 // Desktop view only (a headset sets its own field of view): keep about 100
 // degrees across so a narrow browser window still shows the room.
