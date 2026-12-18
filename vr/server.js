@@ -42,6 +42,12 @@ function mapToFile(urlPath) {
     // HammGrid's own formula engine, so quantities match the PC exactly.
     base = path.join(__dirname, '..', 'public', 'js');
     rel = 'takeoffFormulaCore.js';
+  } else if (urlPath === '/vendor/takeoffOmit.js') {
+    base = path.join(__dirname, '..', 'public', 'js');
+    rel = 'takeoffOmit.js';
+  } else if (urlPath === '/vendor/polygon-clipping.js') {
+    base = path.join(__dirname, '..', 'public', 'vendor', 'polygon-clipping');
+    rel = 'polygon-clipping.umd.min.js';
   } else {
     base = PUBLIC_DIR;
     rel = urlPath === '/' ? 'index.html' : urlPath.slice(1);

@@ -123,4 +123,9 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] Item edit form (pencil on an item) has a `Folder` button; click to cycle through folders. Moves the item in HammGrid.
 - [ ] Folder pencil: rename, or delete (items move up one level) / delete with everything in it (asks first).
 - [ ] Click a shape, then Shift+click others to add them (Shift+click a selected one removes it). `Delete N shapes` in the bar or the Delete key removes them all; Ctrl+Z brings them back together.
-- [ ] Not built yet: assemblies, Omit, box-select (drag a rectangle to multi-select), editing scale zones, middle-mouse precision cursor, photos/other markup types, PC-window mirror window.
+## 15. Omit and box-select
+
+- [ ] Play an area item. The bar shows `Omit` next to Box. It opens a list in the Take-offs window: `All area take-offs` or tick specific area items, then Done. While on, the button reads `Omit: on`.
+- [ ] Trace a new area overlapping the chosen ones: the overlap becomes holes and the status line says how many SF were omitted. Uses HammGrid's own clipping code, so it should match the PC. Omit turns off when you play a different item.
+- [ ] Select a shape, then hold Shift and drag a rectangle: every shape touching the box is added to the selection (blue dashed box while dragging).
+- [ ] Not built yet: assemblies, editing scale zones, middle-mouse precision cursor, photos/other markup types, PC-window mirror window. Box-select only starts when a shape is already selected (otherwise Shift+drag just pans).

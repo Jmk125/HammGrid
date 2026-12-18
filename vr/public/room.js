@@ -59,7 +59,7 @@ const app = {
   relayOpen: false,
   pads: 0, // PC companion pages connected to the relay
   navOff: new THREE.Vector3(),
-  tk: { extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
+  tk: { omit: null, extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
   mods: { shift: false, ctrl: false, alt: false },
   pan: null, // { win, ax, ay, src } a drawing being dragged
   cursor: { win: null, u: 0.5, v: 0.5, src: 'mouse' },
@@ -449,6 +449,7 @@ function drawBar(w, g, d) {
     if (armed.type === 'area') {
       put(r2, 'Point-to-point', 300, () => { tk.mode = 'points'; tk.draft = []; markAll(); markOverlays(); }, { active: tk.mode === 'points' });
       put(r2, 'Box', 150, () => { tk.mode = 'box'; tk.draft = []; tk.arc = null; markAll(); markOverlays(); }, { active: tk.mode === 'box' });
+      put(r2, tk.omit ? 'Omit: on' : 'Omit', tk.omit ? 200 : 140, openOmit, { active: !!tk.omit });
     }
     if (armed.type === 'count') {
       chip(w, g, x, r2, 270, h, 'Spaced line', tk.spaced, () => { tk.spaced = !tk.spaced; tk.draft = []; markAll(); markOverlays(); });
@@ -557,6 +558,7 @@ function drawTakeoffs(w, g) {
   }
   if (w.tmode === 'new') return drawItemForm(w, g);
   if (w.tmode === 'folder') return drawFolderForm(w, g);
+  if (w.tmode === 'omit') return drawOmit(w, g);
   if (w.tmode === 'templates' || w.tmode === 'existing') return drawPicker(w, g);
   const a = activeWin();
   const s = a ? SHEETS[a.sheetIdx] : null;
@@ -748,6 +750,33 @@ function drawItemForm(w, g) {
   const by = w.ch - 120;
   btn(w, g, 24, by, 520, 96, editing ? 'Save' : 'Create and start', () => submitItem(w), { size: 40, active: !!w.newName.trim() });
   btn(w, g, 560, by, 300, 96, 'Cancel', () => { w.tmode = 'list'; w.editId = null; w.dirty = true; }, { size: 40 });
+}
+
+function drawOmit(w, g) {
+  const tk = app.tk;
+  const d = activeSheetData();
+  txt(g, 'Omit from new area take-offs', 40, TB + 70, 46, '#fff', true);
+  txt(g, 'Where a new area overlaps the chosen areas, that part is cut out (holes).', 40, TB + 118, 28, '#9aa3b5');
+  const om = tk.omit || { all: false, ids: new Set() };
+  const set = (o) => { tk.omit = o && (o.all || o.ids.size) ? o : null; w.dirty = true; markAll(); };
+  chip(w, g, 24, TB + 150, w.cw - 48, 80, 'All area take-offs', om.all, () => set({ all: !om.all, ids: om.ids }));
+  const areas = tk.items.filter((i) => i.type === 'area' && d && d.instances.some((x) => x.item_id === i.id));
+  const y0 = TB + 250, rowH = 96;
+  const room = Math.max(1, Math.floor((w.ch - y0 - 140) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, areas.length - room)));
+  if (!areas.length) txt(g, 'No area take-offs on this drawing yet.', 40, y0 + 50, 34, '#9aa3b5');
+  areas.slice(w.scroll, w.scroll + room).forEach((it, i) => {
+    const y = y0 + i * rowH;
+    const on = om.all || om.ids.has(it.id);
+    chip(w, g, 24, y, w.cw - 48, rowH - 10, `   ${it.name.slice(0, 26)}`, on, () => { const ids = new Set(om.ids); if (ids.has(it.id)) ids.delete(it.id); else ids.add(it.id); set({ all: om.all, ids }); });
+    g.fillStyle = it.color;
+    g.fillRect(w.cw - 90, y + 14, 40, rowH - 38);
+  });
+  const by = w.ch - 112;
+  btn(w, g, 24, by, 250, 92, 'Done', () => { w.tmode = 'list'; w.dirty = true; }, { size: 38, active: true });
+  btn(w, g, 290, by, 300, 92, 'Turn off', () => { tk.omit = null; w.tmode = 'list'; w.dirty = true; markAll(); }, { size: 38 });
+  btn(w, g, w.cw - 344, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 180, by, 150, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 38 });
 }
 
 function drawFolderForm(w, g) {
@@ -1098,13 +1127,33 @@ function startPan(w, src, wantSelect) {
   const c = app.cursor;
   const { px, py } = uvToPane(w, c.u, c.v);
   const a = paneToSheet(w, px, py);
-  app.pan = { win: w, ax: a.x, ay: a.y, src, sx: px, sy: py, moved: !wantSelect, sel: !!wantSelect };
+  app.pan = { win: w, ax: a.x, ay: a.y, src, sx: px, sy: py, moved: !wantSelect, sel: !!wantSelect, boxSel: !!(wantSelect && app.mods.shift && app.tk.sel), cur: a };
+}
+
+// Shift+drag a rectangle (with a shape already selected): add every shape touching it.
+function boxSelect(p) {
+  const w = p.win, d = winSD(w), tk = app.tk;
+  const x0 = Math.min(p.ax, p.cur.x), x1 = Math.max(p.ax, p.cur.x), y0 = Math.min(p.ay, p.cur.y), y1 = Math.max(p.ay, p.cur.y);
+  const inside = (q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1;
+  const hits = d.instances.filter((i) => {
+    const pts = i.geometry && i.geometry.points;
+    if (!pts || !pts.length || tk.hidden.has(i.item_id)) return false;
+    return pts.some((q, k) => inside(q) || (k && inside({ x: (q.x + pts[k - 1].x) / 2, y: (q.y + pts[k - 1].y) / 2 })));
+  });
+  w.overDirty = true;
+  if (!hits.length) { setStatus('No shapes in that box.'); markOverlays(); return; }
+  if (!tk.sel || tk.sel.d !== d) tk.sel = { id: hits[0].id, d, w };
+  for (const i of hits) if (i.id !== tk.sel.id) tk.extra.add(i.id);
+  setStatus(`${1 + tk.extra.size} shape(s) selected. Delete removes them all.`);
+  markAll();
+  markOverlays();
 }
 
 function endPan(src) {
   const p = app.pan;
   if (!p || (src && p.src !== src)) return;
   app.pan = null;
+  if (p.boxSel && p.moved) { boxSelect(p); return; }
   if (p.sel && !p.moved) selectAt(p.win);
 }
 
@@ -1115,6 +1164,7 @@ function updatePan() {
   if (!p || c.win !== p.win || !p.win.view) return;
   const { px, py } = uvToPane(p.win, c.u, c.v);
   if (!p.moved) { if (Math.hypot(px - p.sx, py - p.sy) < 16) return; p.moved = true; }
+  if (p.boxSel) { p.cur = paneToSheet(p.win, px, py); p.win.overDirty = true; return; }
   p.win.view.cx = p.ax - (px - p.win.cw / 2) / p.win.view.zoom;
   p.win.view.cy = p.ay - (py - PANE_H / 2) / p.win.view.zoom;
   clampView(p.win, winSD(p.win));
@@ -1356,6 +1406,18 @@ function drawOverlay(w, d) {
         c.fillText(`${Math.round(len * 10) / 10} ft`, x + 13, y - 13);
       }
     }
+  }
+  if (app.pan && app.pan.boxSel && app.pan.moved && app.pan.win === w) {
+    const [x0, y0] = P({ x: app.pan.ax, y: app.pan.ay });
+    const [x1, y1] = P(app.pan.cur);
+    c.save();
+    c.setLineDash([12, 8]);
+    c.lineWidth = 4;
+    c.strokeStyle = '#2f8fff';
+    c.fillStyle = 'rgba(47,143,255,0.12)';
+    c.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    c.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    c.restore();
   }
   if (tk.boxStart && tk.boxStart.w === w) {
     const cp = cursorSheetPoint(w);
@@ -1761,6 +1823,7 @@ async function deleteItem(item) {
 function armRaw(id) {
   const tk = app.tk;
   commitIfValid();
+  if (tk.armedId !== id) tk.omit = null;
   tk.armedId = id;
   tk.selItemId = null;
   tk.sel = null; app.tk.extra.clear();
@@ -1966,8 +2029,34 @@ function finishDraft() {
   let perimeter = null;
   if (item.type === 'area') { quantity = TK.netAreaFeet(ctx, pts, []); perimeter = TK.polygonPerimeterFeet(ctx, pts); } else quantity = TK.polylineLengthFeet(ctx, pts);
   if (!(quantity > 0)) { setStatus('That has no size, dropped.'); markOverlays(); return; }
-  postInstance(d, item, { points: pts }, quantity, perimeter);
+  if (item.type === 'area' && tk.omit) {
+    omitHoles(d, pts).then((holes) => {
+      const net = holes.length ? TK.netAreaFeet(ctx, pts, holes) : quantity;
+      if (holes.length) setStatus(`Omitted ${(quantity - net).toFixed(1)} SF (${holes.length} area${holes.length === 1 ? '' : 's'}).`);
+      return postInstance(d, item, holes.length ? { points: pts, holes } : { points: pts }, net, perimeter);
+    });
+  } else postInstance(d, item, { points: pts }, quantity, perimeter);
   markOverlays();
+}
+
+// Omit: parts of a new area that overlap chosen existing areas become holes (HammGrid's own
+// takeoffOmit.js + polygon-clipping, loaded on first use).
+async function omitHoles(d, pts) {
+  const om = app.tk.omit;
+  const geoms = d.instances.filter((i) => i.item_type === 'area' && (om.all || om.ids.has(i.item_id))).map((i) => i.geometry);
+  if (!geoms.length) return [];
+  try {
+    const { computeOmitHoles } = await import('/vendor/takeoffOmit.js');
+    return computeOmitHoles(pts, geoms);
+  } catch (err) { setStatus(`Omit failed, placed without cutting anything out: ${err.message}`); return []; }
+}
+function openOmit() {
+  let tw = app.wins.find((x) => x.kind === 'takeoffs');
+  if (!tw) { tw = addWin('takeoffs'); placeAround(tw, headFrame(), 60, 1.4, headFrame().pos.y); }
+  tw.tmode = 'omit';
+  tw.scroll = 0;
+  tw.dirty = true;
+  markAll();
 }
 
 // A click inside the drawing area while an item is started.
