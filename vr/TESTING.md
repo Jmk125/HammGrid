@@ -117,4 +117,10 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 
 - [ ] Zoom well into a drawing and stop moving for about half a second. Text and thin lines should sharpen (a high-resolution render of just the visible part is fetched from the VR server). Panning a little keeps the sharp area; panning past its edge falls back to the soft preview until the next sharp render arrives.
 - [ ] Take-off shapes and flags stay lined up with the sharpened drawing.
-- [ ] Not built yet: assemblies, Omit, multi-select, scale zones editing, folders, middle-mouse precision cursor, photos/other markup types, PC-window mirror window.
+## 14. Folders and multi-select
+
+- [ ] Take-offs window: `New folder` (name, and which folder it goes inside). Folders show as collapsible rows with a pencil; items sit under their folder, nested folders are indented. Only folders that have items on this drawing show.
+- [ ] Item edit form (pencil on an item) has a `Folder` button; click to cycle through folders. Moves the item in HammGrid.
+- [ ] Folder pencil: rename, or delete (items move up one level) / delete with everything in it (asks first).
+- [ ] Click a shape, then Shift+click others to add them (Shift+click a selected one removes it). `Delete N shapes` in the bar or the Delete key removes them all; Ctrl+Z brings them back together.
+- [ ] Not built yet: assemblies, Omit, box-select (drag a rectangle to multi-select), editing scale zones, middle-mouse precision cursor, photos/other markup types, PC-window mirror window.

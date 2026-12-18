@@ -59,7 +59,7 @@ const app = {
   relayOpen: false,
   pads: 0, // PC companion pages connected to the relay
   navOff: new THREE.Vector3(),
-  tk: { items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
+  tk: { extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
   mods: { shift: false, ctrl: false, alt: false },
   pan: null, // { win, ax, ay, src } a drawing being dragged
   cursor: { win: null, u: 0.5, v: 0.5, src: 'mouse' },
@@ -433,7 +433,7 @@ function drawBar(w, g, d) {
     if (armed) put(r1, 'Stop', 140, stopTakeoff, { active: true }); else put(r1, 'Start', 140, () => armItem(cur.id));
     if (si && si.item_type !== 'count') put(r1, 'Continue', 190, startContinue);
     if (si && si.item_type === 'area') put(r1, 'Subtract', 190, startSubtract);
-    if (si) put(r1, 'Delete shape', 250, deleteSel);
+    if (si) put(r1, app.tk.extra.size ? `Delete ${1 + app.tk.extra.size} shapes` : 'Delete shape', 250, deleteSel);
     put(r1, tk.hidden.has(cur.id) ? 'Unhide' : 'Hide', 150, () => toggleHide(cur.id));
     put(r1, 'Edit', 130, () => editItem(cur));
     put(r1, 'Remove', 170, () => askRemove(cur, d));
@@ -556,6 +556,7 @@ function drawTakeoffs(w, g) {
     return;
   }
   if (w.tmode === 'new') return drawItemForm(w, g);
+  if (w.tmode === 'folder') return drawFolderForm(w, g);
   if (w.tmode === 'templates' || w.tmode === 'existing') return drawPicker(w, g);
   const a = activeWin();
   const s = a ? SHEETS[a.sheetIdx] : null;
@@ -584,10 +585,34 @@ function drawTakeoffs(w, g) {
 
   const onSheet = itemsOnSheet(d);
   const allHidden = onSheet.length > 0 && onSheet.every((i) => tk.hidden.has(i.id));
-  if (onSheet.length) btn(w, g, 24, TB + 420, w.cw - 48, 66, allHidden ? 'Unhide all' : 'Hide all', () => { for (const i of onSheet) { if (allHidden) tk.hidden.delete(i.id); else tk.hidden.add(i.id); } markAll(); markOverlays(); }, { size: 32 });
+  const hw = (w.cw - 62) / 2;
+  if (onSheet.length) btn(w, g, 24, TB + 420, hw, 66, allHidden ? 'Unhide all' : 'Hide all', () => { for (const i of onSheet) { if (allHidden) tk.hidden.delete(i.id); else tk.hidden.add(i.id); } markAll(); markOverlays(); }, { size: 32 });
+  btn(w, g, 38 + hw, TB + 420, hw, 66, 'New folder', () => openFolderForm(w, null), { size: 32 });
 
   const q = (w.search || '').trim().toLowerCase();
-  const items = onSheet.filter((it) => !q || it.name.toLowerCase().includes(q) || tk.armedId === it.id);
+  const shown = onSheet.filter((it) => !q || it.name.toLowerCase().includes(q) || tk.armedId === it.id);
+  if (!w.fold) w.fold = new Set();
+  // Flat row list: folder headers (collapsible, nested) then their items, then unfiled items.
+  const items = [];
+  const folderRows = (pid, depth) => {
+    let n = 0;
+    for (const f of folderKids(pid)) {
+      const mine = shown.filter((it) => it.folder_id === f.id);
+      const at = items.length;
+      items.push({ folder: f, depth, n: 0 });
+      let cnt = mine.length;
+      mine.forEach((it) => items.push({ it, depth: depth + 1 }));
+      const sub = folderRows(f.id, depth + 1);
+      cnt += sub;
+      items[at].n = cnt;
+      if (!cnt) items.splice(at, 1);
+      else { n += cnt; if (w.fold.has(f.id)) items.length = at + 1; }
+    }
+    return n;
+  };
+  folderRows(null, 0);
+  const known = new Set((tk.folders || []).map((f) => f.id));
+  shown.filter((it) => !it.folder_id || !known.has(it.folder_id)).forEach((it) => items.push({ it, depth: 0 }));
   const sheetQty = new Map();
   if (d) for (const inst of d.instances) sheetQty.set(inst.item_id, (sheetQty.get(inst.item_id) || 0) + inst.quantity);
   const y0 = TB + 504;
@@ -598,17 +623,33 @@ function drawTakeoffs(w, g) {
     txt(g, onSheet.length ? 'No take-offs match.' : 'Nothing on this drawing yet.', 40, y0 + 60, 38, '#9aa3b5');
     if (!onSheet.length) txt(g, 'Pick a tool above, or use From Template / From Existing.', 40, y0 + 112, 30, '#7d8596');
   }
-  items.slice(w.scroll, w.scroll + room).forEach((it, i) => {
+  items.slice(w.scroll, w.scroll + room).forEach((row, i) => {
     const y = y0 + i * rowH;
+    const ind = row.depth * 36;
+    if (row.folder) {
+      const f = row.folder;
+      const closed = w.fold.has(f.id);
+      btn(w, g, 24 + ind, y, w.cw - 48 - ind, rowH - 10, '', () => { if (closed) w.fold.delete(f.id); else w.fold.add(f.id); w.dirty = true; });
+      g.fillStyle = '#c9d4ea';
+      g.beginPath();
+      if (closed) { g.moveTo(52 + ind, y + 30); g.lineTo(52 + ind, y + 70); g.lineTo(78 + ind, y + 50); } else { g.moveTo(46 + ind, y + 36); g.lineTo(84 + ind, y + 36); g.lineTo(65 + ind, y + 62); }
+      g.closePath();
+      g.fill();
+      txt(g, f.name.slice(0, 22), 104 + ind, y + 52, 38, '#fff', true);
+      txt(g, `${row.n} item${row.n === 1 ? '' : 's'} on this drawing`, 104 + ind, y + 92, 28, '#9aa3b5');
+      iconBtn(w, g, w.cw - 24 - 94, y + 8, 84, 'edit', () => openFolderForm(w, f), false);
+      return;
+    }
+    const it = row.it;
     const isArmed = tk.armedId === it.id;
     const isSel = tk.selItemId === it.id;
     const hid = tk.hidden.has(it.id);
-    btn(w, g, 24, y, w.cw - 48, rowH - 10, '', () => { tk.selItemId = isSel ? null : it.id; tk.sel = null; markAll(); markOverlays(); });
-    if (isArmed || isSel) { g.strokeStyle = isArmed ? '#43a047' : '#2f8fff'; g.lineWidth = 6; rrect(g, 24, y, w.cw - 48, rowH - 10, 18); g.stroke(); }
+    btn(w, g, 24 + ind, y, w.cw - 48 - ind, rowH - 10, '', () => { tk.selItemId = isSel ? null : it.id; tk.sel = null; app.tk.extra.clear(); markAll(); markOverlays(); });
+    if (isArmed || isSel) { g.strokeStyle = isArmed ? '#43a047' : '#2f8fff'; g.lineWidth = 6; rrect(g, 24 + ind, y, w.cw - 48 - ind, rowH - 10, 18); g.stroke(); }
     g.fillStyle = hid ? '#555d6d' : it.color;
-    g.fillRect(48, y + 20, 26, rowH - 50);
-    txt(g, it.name.slice(0, 22), 96, y + 48, 38, hid ? '#8f99ad' : '#fff');
-    txt(g, fmtItemQty(it, sheetQty.get(it.id) || 0).slice(0, 34), 96, y + 90, 30, hid ? '#6c7587' : '#9fd0ff');
+    g.fillRect(48 + ind, y + 20, 26, rowH - 50);
+    txt(g, it.name.slice(0, 22 - row.depth * 2), 96 + ind, y + 48, 38, hid ? '#8f99ad' : '#fff');
+    txt(g, fmtItemQty(it, sheetQty.get(it.id) || 0).slice(0, 34 - row.depth * 3), 96 + ind, y + 90, 30, hid ? '#6c7587' : '#9fd0ff');
     let bx = w.cw - 24 - 94;
     iconBtn(w, g, bx, y + 8, 84, hid ? 'eyeoff' : 'eye', () => toggleHide(it.id), false);
     bx -= 96;
@@ -680,6 +721,8 @@ function drawItemForm(w, g) {
     if (w.newColor === c) { g.strokeStyle = '#fff'; g.lineWidth = 6; rrect(g, x + 4, y + 4, bw - 8, 66, 14); g.stroke(); }
   });
   let y = T + 590;
+  btn(w, g, 24, y, w.cw - 48, 76, `Folder: ${w.newFolder ? folderPathName(w.newFolder).slice(0, 40) : 'none'}  (click to change)`, () => { w.newFolder = cycleFolder(w.newFolder); w.dirty = true; }, { size: 32 });
+  y += 96;
   if (w.newType === 'count' && !editing) {
     txt(g, 'Marker shape', 40, y + 30, 30, '#9aa3b5');
     ['square', 'circle', 'triangle', 'diamond'].forEach((sh, i) => {
@@ -705,6 +748,31 @@ function drawItemForm(w, g) {
   const by = w.ch - 120;
   btn(w, g, 24, by, 520, 96, editing ? 'Save' : 'Create and start', () => submitItem(w), { size: 40, active: !!w.newName.trim() });
   btn(w, g, 560, by, 300, 96, 'Cancel', () => { w.tmode = 'list'; w.editId = null; w.dirty = true; }, { size: 40 });
+}
+
+function drawFolderForm(w, g) {
+  const editing = !!w.fEditId;
+  const T = TB + 14;
+  txt(g, editing ? 'Edit folder' : 'New folder', 40, T + 56, 52, '#fff', true);
+  txt(g, 'Name', 40, T + 108, 30, '#9aa3b5');
+  field(w, g, 'fName', 24, T + 120, w.cw - 48, 92, 'Click here, then type on the PC keyboard', 42);
+  if (!editing) {
+    btn(w, g, 24, T + 240, w.cw - 48, 80, `Inside: ${w.fParent ? folderPathName(w.fParent).slice(0, 40) : 'top level'}  (click to change)`, () => { w.fParent = cycleFolder(w.fParent); w.dirty = true; }, { size: 32 });
+  } else {
+    txt(g, 'Move items between folders from the item edit form (pencil on an item).', 40, T + 270, 28, '#7d8596');
+    const c = w.fConfirm;
+    if (!c) {
+      btn(w, g, 24, T + 360, w.cw - 48, 84, 'Delete folder (items move up one level)', () => { w.fConfirm = 'move'; w.dirty = true; }, { size: 32 });
+      btn(w, g, 24, T + 460, w.cw - 48, 84, 'Delete folder and everything in it', () => { w.fConfirm = 'cascade'; w.dirty = true; }, { size: 32 });
+    } else {
+      txt(g, c === 'cascade' ? 'Deletes the folder, its subfolders AND all their take-offs. Cannot be undone.' : 'Deletes the folder; its items and subfolders move up one level.', 40, T + 392, 28, '#ffb4a8');
+      btn(w, g, 24, T + 420, 420, 90, 'Yes, delete', () => deleteFolder(w, c === 'cascade'), { size: 36, active: true });
+      btn(w, g, 460, T + 420, 300, 90, 'No', () => { w.fConfirm = null; w.dirty = true; }, { size: 36 });
+    }
+  }
+  const by = w.ch - 120;
+  btn(w, g, 24, by, 400, 96, editing ? 'Save' : 'Create', () => saveFolder(w), { size: 40, active: !!(w.fName || '').trim() });
+  btn(w, g, 440, by, 300, 96, 'Cancel', () => { w.tmode = 'list'; w.dirty = true; }, { size: 40 });
 }
 
 function drawSimpleList(w, g, items) {
@@ -1232,7 +1300,7 @@ function drawOverlay(w, d) {
     const g = inst.geometry;
     if (!g || !g.points || !g.points.length || tk.hidden.has(inst.item_id)) continue;
     const col = inst.item_color || '#ff00aa';
-    if (tk.sel && tk.sel.id === inst.id) {
+    if ((tk.sel && tk.sel.id === inst.id) || tk.extra.has(inst.id)) {
       c.save();
       c.strokeStyle = '#ffffff';
       c.lineWidth = 10;
@@ -1486,7 +1554,60 @@ async function loadItems() {
   const { items } = await hgApi('GET', `/projects/${tkPid()}/take-off-items`);
   app.tk.items = items;
   app.tk.byId = new Map(items.map((i) => [i.id, i]));
+  try { app.tk.folders = (await hgApi('GET', `/projects/${tkPid()}/take-off-folders`)).folders || []; } catch { app.tk.folders = app.tk.folders || []; }
   markAll();
+}
+
+// ---------- take-off folders (nest via parent_folder_id, like HammGrid) ----------
+function folderKids(pid) { return (app.tk.folders || []).filter((f) => (f.parent_folder_id || null) === pid).sort((a, b) => a.name.localeCompare(b.name)); }
+function folderOrder() {
+  const out = [];
+  const walk = (pid, path, depth) => { for (const f of folderKids(pid)) { const p = path ? `${path} / ${f.name}` : f.name; out.push({ f, path: p, depth }); walk(f.id, p, depth + 1); } };
+  walk(null, '', 0);
+  return out;
+}
+function folderPathName(id) { const e = folderOrder().find((x) => x.f.id === id); return e ? e.path : 'No folder'; }
+function cycleFolder(cur) {
+  const ids = [null, ...folderOrder().map((e) => e.f.id)];
+  return ids[(ids.indexOf(cur ?? null) + 1) % ids.length];
+}
+function openFolderForm(w, f) {
+  w.tmode = 'folder';
+  w.fEditId = f ? f.id : null;
+  w.fName = f ? f.name : '';
+  w.fParent = f ? f.parent_folder_id || null : null;
+  w.fConfirm = null;
+  w.dirty = true;
+  select(w);
+}
+async function saveFolder(w) {
+  const name = (w.fName || '').trim();
+  if (!name) { setStatus('Type a folder name first.'); return; }
+  try {
+    if (w.fEditId) await hgApi('PATCH', `/projects/${tkPid()}/take-off-folders/${w.fEditId}`, { name });
+    else await hgApi('POST', `/projects/${tkPid()}/take-off-folders`, { name, parent_folder_id: w.fParent });
+    await loadItems();
+    w.tmode = 'list';
+    setStatus(`Folder ${name} saved.`);
+  } catch (err) { setStatus(`Could not save the folder: ${err.message}`); }
+  markAll();
+}
+async function deleteFolder(w, cascade) {
+  try {
+    await hgApi('DELETE', `/projects/${tkPid()}/take-off-folders/${w.fEditId}${cascade ? '?cascade=true' : ''}`);
+    if (cascade) { for (const d of sheetData.values()) d.instances = d.instances.filter((i) => app.tk.byId.has(i.item_id)); await reloadSheetInstances(); }
+    await loadItems();
+    w.tmode = 'list';
+    setStatus('Folder deleted.');
+  } catch (err) { setStatus(`Could not delete the folder: ${err.message}`); }
+  markAll();
+  markOverlays();
+}
+async function reloadSheetInstances() {
+  for (const d of sheetData.values()) {
+    if (!d.sheet.versionId) continue;
+    try { d.instances = (await hgApi('GET', `/projects/${tkPid()}/sheets/${d.sheet.id}/take-off-instances`)).instances || []; } catch {}
+  }
 }
 
 function pinSet(d) {
@@ -1502,6 +1623,7 @@ function openForm(w, type, item) {
   w.newName = item ? item.name : '';
   w.newColor = item ? item.color : TK.nextColor(app.tk.items.length);
   w.newShape = item && item.shape ? item.shape : 'square';
+  w.newFolder = item ? item.folder_id || null : null;
   w.newFormula = item ? item.formula || '' : '';
   w.newLabel = item ? item.output_label || '' : '';
   const props = item ? itemProps(item) : [];
@@ -1535,7 +1657,7 @@ async function submitItem(w) {
     props.push(/^-?\d*\.?\d+$/.test(pv) ? { name: pn, value: Number(pv) } : { name: pn, value: null, expr: pv });
   }
   props.push(...(w.extraProps || []));
-  const body = { name, color: w.newColor, properties: props, formula: w.newFormula.trim(), output_label: w.newLabel.trim() };
+  const body = { name, color: w.newColor, properties: props, formula: w.newFormula.trim(), output_label: w.newLabel.trim(), folder_id: w.newFolder || null };
   const editing = !!w.editId;
   try {
     let id = w.editId;
@@ -1605,7 +1727,7 @@ async function removeFromSheet(item, d) {
     d.instances = d.instances.filter((i) => i.item_id !== item.id);
     pinSet(d).delete(item.id);
     if (app.tk.armedId === item.id) stopTakeoff();
-    app.tk.sel = null;
+    app.tk.sel = null; app.tk.extra.clear();
     app.tk.selItemId = null;
     setStatus(`Removed ${item.name} from this sheet.`);
     loadItems().catch(() => {});
@@ -1624,7 +1746,7 @@ async function deleteItem(item) {
     await hgApi('DELETE', `/projects/${tkPid()}/take-off-items/${item.id}`);
     for (const d of sheetData.values()) d.instances = d.instances.filter((i) => i.item_id !== item.id);
     if (app.tk.armedId === item.id) stopTakeoff();
-    app.tk.sel = null;
+    app.tk.sel = null; app.tk.extra.clear();
     app.tk.selItemId = null;
     app.tk.undo = [];
     app.tk.redo = [];
@@ -1641,7 +1763,7 @@ function armRaw(id) {
   commitIfValid();
   tk.armedId = id;
   tk.selItemId = null;
-  tk.sel = null;
+  tk.sel = null; app.tk.extra.clear();
   tk.draft = [];
   tk.arc = null;
   tk.draftWin = null;
@@ -1729,7 +1851,7 @@ function placedEntry(d, ids) {
   };
 }
 
-function deletedEntry(d, id) { const e = placedEntry(d, [id]); return { undo: e.redo, redo: e.undo }; }
+function deletedEntry(d, id) { const e = placedEntry(d, Array.isArray(id) ? id : [id]); return { undo: e.redo, redo: e.undo }; }
 
 async function setGeom(inst, g) {
   await hgApi('PATCH', `/take-off-instances/${inst.id}`, { geometry: g.geometry, quantity: g.quantity, perimeter: g.perimeter });
@@ -1745,7 +1867,7 @@ async function runHistory(from, to, verb) {
   try {
     await (from === 'undo' ? e.undo() : e.redo());
     tk[to].push(e);
-    tk.sel = null;
+    tk.sel = null; app.tk.extra.clear();
     setStatus(`${verb[0].toUpperCase()}${verb.slice(1)} done.`);
     loadItems().catch(() => {});
   } catch (err) {
@@ -1911,7 +2033,21 @@ function selectAt(w) {
   const pt = cursorSheetPoint(w);
   if (!pt || !w.view) return;
   const inst = hitInstance(w, d, pt);
-  app.tk.sel = inst ? { id: inst.id, d, w } : null;
+  const tk = app.tk;
+  if (inst && app.mods.shift && tk.sel && tk.sel.d === d) {
+    // Shift+click: add or remove a shape from the multi-selection.
+    if (inst.id === tk.sel.id) {
+      const nxt = [...tk.extra][0];
+      if (nxt !== undefined) { tk.extra.delete(nxt); tk.sel = { id: nxt, d, w }; } else tk.sel = null; app.tk.extra.clear();
+    } else if (tk.extra.has(inst.id)) tk.extra.delete(inst.id);
+    else tk.extra.add(inst.id);
+    setStatus(`${tk.sel ? 1 + tk.extra.size : 0} shape(s) selected. Delete removes them all.`);
+    markAll();
+    markOverlays();
+    return;
+  }
+  tk.extra.clear();
+  tk.sel = inst ? { id: inst.id, d, w } : null;
   if (inst) app.tk.selItemId = null;
   else {
     const fl = hitFlag(d, pt);
@@ -1957,12 +2093,14 @@ function startSubtract() {
 async function deleteSel() {
   const s = selectedShape();
   if (!s) return;
+  const ids = [s.inst.id, ...[...app.tk.extra].filter((id) => s.d.instances.some((i) => i.id === id))];
   try {
-    await hgApi('DELETE', `/take-off-instances/${s.inst.id}`);
-    s.d.instances = s.d.instances.filter((i) => i.id !== s.inst.id);
-    pushUndo(deletedEntry(s.d, s.inst.id));
-    app.tk.sel = null;
-    setStatus('Deleted that shape (Ctrl+Z brings it back).');
+    for (const id of ids) await hgApi('DELETE', `/take-off-instances/${id}`);
+    s.d.instances = s.d.instances.filter((i) => !ids.includes(i.id));
+    pushUndo(deletedEntry(s.d, ids));
+    app.tk.sel = null; app.tk.extra.clear();
+    app.tk.extra.clear();
+    setStatus(ids.length > 1 ? `Deleted ${ids.length} shapes (Ctrl+Z brings them back).` : 'Deleted that shape (Ctrl+Z brings it back).');
     loadItems().catch(() => {});
   } catch (err) { setStatus(`Could not delete: ${err.message}`); }
   markAll();
@@ -1978,7 +2116,7 @@ function takeoffKey(e) {
   if (e.ctrlKey && k === 'z' && !e.shiftKey) { undoLast(); return true; }
   if (e.ctrlKey && (k === 'y' || (k === 'z' && e.shiftKey))) { redoLast(); return true; }
   if (k === 'Delete' && tk.sel && !tk.armedId) { deleteSel(); return true; }
-  if (k === 'Escape' && !tk.armedId && (tk.sel || tk.selItemId || tk.confirm)) { tk.sel = null; tk.selItemId = null; tk.confirm = null; markAll(); markOverlays(); return true; }
+  if (k === 'Escape' && !tk.armedId && (tk.sel || tk.selItemId || tk.confirm)) { tk.sel = null; app.tk.extra.clear(); tk.selItemId = null; tk.confirm = null; markAll(); markOverlays(); return true; }
   if (!e.ctrlKey && !e.altKey && !e.metaKey) {
     if (k === 'f') { setBoxTool('flag'); return true; }
     if (k === 'p' && !tk.armedId && app.cursor.win && app.cursor.win.kind === 'drawings' && app.cursor.paneMode) { setBoxTool('pop'); return true; }
@@ -2011,7 +2149,7 @@ function setBoxTool(name) {
   if (name && tk.armedId) stopTakeoff();
   tk.boxTool = name;
   tk.boxStart = null;
-  tk.sel = null;
+  tk.sel = null; app.tk.extra.clear();
   setStatus(name === 'flag' ? 'Flag: click one corner, then the opposite corner (Esc cancels).' : name === 'pop' ? 'Pop out: click one corner, then the opposite corner of the part to float (Esc cancels).' : 'Stopped.');
   markAll();
   markOverlays();
@@ -2728,7 +2866,8 @@ renderer.xr.addEventListener('sessionstart', () => {
   if (!app.loadedFromSave) setTimeout(() => preset('desk'), 700);
 });
 
-app.fn = { boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+app.fn = {
+    openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 
