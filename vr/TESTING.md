@@ -201,3 +201,4 @@ A web page cannot move the Windows cursor, so this uses a small helper you start
 - [ ] Nav bar `Perf` button shows fps, worst frame time, texture count and heap size. On Quest you want ~72 fps. Tell me the numbers if it flickers.
 - [ ] Layered surfaces (drawing, take-offs overlay, video) are spread apart and the near plane is 10 cm, to stop the flicker that shimmering depth can cause.
 - [ ] Only the last 6 drawings' big textures are kept; older ones are dropped and reloaded on demand.
+- [ ] Zoomed-in sharp tiles are now mipmapped, so they stay smooth in the headset instead of turning aliased after a second.

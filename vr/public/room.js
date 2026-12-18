@@ -1630,8 +1630,8 @@ function updateHi(w, d, now) {
     if (w.hi && w.hi.tex) w.hi.tex.dispose();
     const tex = new THREE.Texture(img);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.minFilter = THREE.LinearFilter;
-    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearMipmapLinearFilter; // filtered down to the headset's pixels, no shimmer
+    tex.generateMipmaps = true;
     tex.anisotropy = maxAniso;
     tex.needsUpdate = true;
     w.hi = { key, tex, x0, y0, x1, y1, pxPerSheet: px / (x1 - x0) };

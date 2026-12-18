@@ -29,9 +29,9 @@
 <body>
 <div id="box">
   <div id="area">
-    <h1 id="title">Click here to send this PC's mouse to the headset</h1>
+    <h1 id="title">Click here: share the screen and send this PC's mouse to the headset</h1>
     <p>While captured, mouse movement, clicks and the wheel go to the headset's cursor.<br>
-       Press <kbd>F8</kbd> to release the mouse (Esc goes to the headset, e.g. to stop a take-off). Typing goes to the headset whenever this page is in front.</p>
+       Press <kbd>F8</kbd> or <kbd>Esc</kbd> to release the mouse (Esc also tells the headset, so it stops a take-off). Keep this window small and in a corner of the screen: the screen you share includes it. Typing goes to the headset whenever this page is in front.</p>
     <p>Left button: click, place points, drag a window by its title bar. Middle or right button: pan the drawing. Wheel: zoom the drawing.
        Hold <kbd>Alt</kbd> to steer the window instead of the drawing. <kbd>Shift</kbd> snaps to 45 degrees.</p>
     <p>In the headset, look at the window you want, move the mouse, and click. Click a text box, then type.</p>
@@ -81,25 +81,28 @@ function send(obj) {
 }
 
 const locked = () => document.pointerLockElement === area;
-// Capturing also goes fullscreen with Esc locked to this page (Chrome only allows that in fullscreen),
-// so Esc reaches the headset (stops a take-off) instead of releasing the mouse. F8 releases instead.
+// One click does both: share the whole screen to the headset, then capture the mouse.
+let expectRelease = false; // true when we (or the helper / headset) let go on purpose
 async function capture() {
-  try {
-    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
-    if (navigator.keyboard && navigator.keyboard.lock) await navigator.keyboard.lock(['Escape']);
-  } catch (e) { /* fall back: Esc releases the mouse like before */ }
-  area.requestPointerLock();
+  try { await area.requestPointerLock(); } catch (e) { /* needs a fresh click, see below */ }
 }
-function uncapture() {
-  try { if (navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock(); } catch (e) { /* ignore */ }
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-}
-area.addEventListener('click', () => { if (!locked()) capture(); });
+area.addEventListener('click', async () => {
+  if (locked()) return;
+  if (!stream) {
+    await startShare();
+    if (!stream) return;
+    if (!locked()) await capture();
+    if (!locked()) title.textContent = 'Screen shared. Click here once more to send the mouse to the headset.';
+    return;
+  }
+  capture();
+});
 document.addEventListener('pointerlockchange', () => {
   send({ t: 'pcc', k: 'lock', v: locked() }); // the headset and the helper show / use which side has the mouse
   area.classList.toggle('on', locked());
-  if (!locked()) uncapture();
-  title.textContent = locked() ? 'Mouse captured. F8 to release (Esc goes to the headset).' : "Click here to send this PC's mouse to the headset";
+  if (!locked() && !expectRelease && document.hasFocus()) { send({ t: 'key', key: 'Escape', down: true }); send({ t: 'key', key: 'Escape', down: false }); last.textContent = 'Esc sent to the headset; the mouse is back on the PC. Click here to send it to the headset again.'; }
+  expectRelease = false;
+  title.textContent = locked() ? 'Mouse captured. F8 or Esc to release.' : (stream ? 'Click here to send the mouse to the headset' : "Click here: share the screen and send this PC's mouse to the headset");
 });
 
 // Mouse movement is batched so a fast mouse does not flood the connection.
@@ -127,7 +130,7 @@ function sendMods(e) {
 }
 
 function onPcc(m) {
-  if (m.k === 'release' && locked()) document.exitPointerLock(); // the helper hands the mouse and keyboard to the PC
+  if (m.k === 'release' && locked()) { expectRelease = true; document.exitPointerLock(); } // the helper hands the mouse and keyboard to the PC
 }
 
 function keyMsg(e, down) {
@@ -136,7 +139,7 @@ function keyMsg(e, down) {
     e.preventDefault();
     return;
   }
-  if (e.key === 'F8' && locked()) { if (down) document.exitPointerLock(); e.preventDefault(); return; }
+  if (e.key === 'F8' && locked()) { if (down) { expectRelease = true; document.exitPointerLock(); } e.preventDefault(); return; }
   sendMods(e); // Shift, Ctrl and Alt state is what the headset needs for snapping and window-vs-drawing control
   if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt') { if (e.key === 'Alt') e.preventDefault(); return; }
   const undoKey = e.ctrlKey && !e.altKey && !e.metaKey && (e.key === 'z' || e.key === 'Z');
@@ -211,18 +214,19 @@ function stopShare() {
   shareBtn.classList.remove('on');
 }
 
-shareBtn.addEventListener('click', async () => {
-  if (stream) { stopShare(); return; }
+async function startShare() {
+  if (stream) return;
   try {
     stream = new URLSearchParams(location.search).has('demo')
       ? demoStream()
-      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, cursor: 'always' }, audio: false });
+      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, cursor: 'always', displaySurface: 'monitor' }, audio: false, monitorTypeSurfaces: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' });
   } catch (e) { last.textContent = 'Screen share cancelled.'; return; }
   stream.getVideoTracks()[0].addEventListener('ended', stopShare);
   shareBtn.textContent = 'Stop sharing';
   shareBtn.classList.add('on');
   makeOffer();
-});
+}
+shareBtn.addEventListener('click', () => { if (stream) stopShare(); else startShare(); });
 </script>
 </body>
 </html>
