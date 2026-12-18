@@ -172,10 +172,14 @@ function demoStream() { // ?demo: an animated canvas, for testing without pickin
   return c.captureStream(30);
 }
 
+let offerTries = 0;
+function reportShare(state) { send({ t: 'pcc', k: 'sharing', v: !!stream, state }); }
 async function makeOffer() {
   if (!stream) return;
+  const myTry = ++offerTries;
   if (pc) { try { pc.close(); } catch (e) { /* already closed */ } }
   pc = new RTCPeerConnection({ iceServers: [] });
+  pc.onconnectionstatechange = () => { reportShare(pc.connectionState); last.textContent = `screen share: ${pc.connectionState}`; };
   for (const t of stream.getVideoTracks()) {
     t.contentHint = 'detail'; // text and spreadsheet cells: keep sharp over smooth
     const sender = pc.addTrack(t, stream);
@@ -196,6 +200,9 @@ async function makeOffer() {
   const st = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
   send({ t: 'pcc', k: 'surface', surface: st.displaySurface || 'monitor' });
   send({ t: 'rtc', k: 'offer', sdp: pc.localDescription.sdp });
+  reportShare('offered');
+  // If the headset has not connected after a while (page reloaded, packet lost), offer again.
+  setTimeout(() => { if (stream && pc && myTry === offerTries && pc.connectionState !== 'connected' && offerTries < 6) makeOffer(); }, 8000);
 }
 
 async function onRtc(m) {
@@ -210,6 +217,7 @@ function stopShare() {
   stream = null;
   if (pc) { try { pc.close(); } catch (e) { /* already closed */ } pc = null; }
   send({ t: 'rtc', k: 'stop' });
+  reportShare('stopped');
   shareBtn.textContent = 'Share screen / window to the headset';
   shareBtn.classList.remove('on');
 }
@@ -219,7 +227,7 @@ async function startShare() {
   try {
     stream = new URLSearchParams(location.search).has('demo')
       ? demoStream()
-      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, cursor: 'always', displaySurface: 'monitor' }, audio: false, monitorTypeSurfaces: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' });
+      : await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, cursor: 'always', displaySurface: 'monitor', width: { max: 2560 }, height: { max: 1440 } }, audio: false, monitorTypeSurfaces: 'include', selfBrowserSurface: 'exclude', surfaceSwitching: 'exclude' });
   } catch (e) { last.textContent = 'Screen share cancelled.'; return; }
   stream.getVideoTracks()[0].addEventListener('ended', stopShare);
   shareBtn.textContent = 'Stop sharing';

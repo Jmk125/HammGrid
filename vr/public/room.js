@@ -3796,6 +3796,11 @@ function updateCursor() {
 function onMouseDelta(dx, dy) {
   const c = app.cursor;
   c.src = 'mouse';
+  if (app.grab && app.grab.src === 'drag') {
+    app.grab.yaw += dx * 0.0016;
+    app.grab.pitch = THREE.MathUtils.clamp(app.grab.pitch - dy * 0.0016, -1.2, 1.2);
+    return;
+  }
   const g = app.gaze;
   // Gaze warp: if you are looking at a different window than the cursor is on,
   // the first mouse movement throws the cursor over to where you are looking.
@@ -3817,7 +3822,7 @@ function click(src, ctrl, button = 0) {
   const r = regionAt(c.win, c.u, c.v);
   if (app.textFocus && !(r && r.field)) { app.textFocus.win.dirty = true; app.textFocus = null; }
   if (!r) return;
-  const grabSrc = src === 'ctrl' ? 'ctrl' : isGaze() ? 'gaze' : 'mouse';
+  const grabSrc = src === 'ctrl' ? 'ctrl' : isGaze() ? (src === 'mouse' ? 'drag' : 'gaze') : 'mouse';
   // Inside the drawing the mouse steers the drawing (pan, zoom, place points).
   // Everywhere else, or with Alt held, it steers the window itself.
   if (r.pane && !(app.mods.alt && src !== 'ctrl')) {
@@ -3840,6 +3845,13 @@ function startGrab(w, src, ctrl) {
   const d = src === 'ctrl' ? ctrlRay(ctrl).d : src === 'mouse' ? mouseRay().d : camera.getWorldDirection(new THREE.Vector3());
   const offset = w.group.position.clone().sub(o.clone().addScaledVector(d, dist));
   app.grab = { win: w, src, ctrl, dist, offset };
+  if (src === 'drag') {
+    // The mouse swings the window around you (at the same distance); the wheel moves it in and out.
+    const v = w.group.position.clone().sub(camera.getWorldPosition(new THREE.Vector3()));
+    app.grab.dist = Math.max(0.5, v.length());
+    app.grab.yaw = Math.atan2(v.x, -v.z);
+    app.grab.pitch = Math.asin(THREE.MathUtils.clamp(v.y / app.grab.dist, -1, 1));
+  }
   w.follow = false;
   w.dirty = true;
 }
@@ -3859,6 +3871,7 @@ function updateGrab(dt) {
   let o; let d;
   if (gr.src === 'ctrl') ({ o, d } = ctrlRay(gr.ctrl));
   else if (gr.src === 'mouse') ({ o, d } = mouseRay());
+  else if (gr.src === 'drag') { o = camera.getWorldPosition(new THREE.Vector3()); d = new THREE.Vector3(Math.sin(gr.yaw) * Math.cos(gr.pitch), Math.sin(gr.pitch), -Math.cos(gr.yaw) * Math.cos(gr.pitch)); gr.offset.set(0, 0, 0); }
   else { o = camera.getWorldPosition(new THREE.Vector3()); d = camera.getWorldDirection(new THREE.Vector3()); }
   const p = o.addScaledVector(d, gr.dist).add(gr.offset);
   gr.win.group.position.lerp(p, 1 - Math.exp(-dt * 20));
@@ -4127,9 +4140,15 @@ function drawScreen(w, g) {
   g.fillStyle = '#0b0d11';
   g.fillRect(0, TB, w.cw, w.ch - TB);
   if (!screenState.live) {
-    txt(g, 'No PC screen yet', w.cw / 2, TB + 700, 90, '#e8ebf0', true, 'center');
-    txt(g, 'On the PC, open  https://localhost:8443/pad.html  and press', w.cw / 2, TB + 820, 52, '#9fd0ff', false, 'center');
-    txt(g, '"Share screen / window" (pick Excel or the whole screen).', w.cw / 2, TB + 890, 52, '#9fd0ff', false, 'center');
+    if (screenState.padSharing) {
+      txt(g, 'The PC is sharing, waiting for the video...', w.cw / 2, TB + 700, 70, '#e8ebf0', true, 'center');
+      txt(g, `connection: ${screenState.padState || 'starting'}`, w.cw / 2, TB + 800, 48, '#ffd166', false, 'center');
+      btn(w, g, w.cw / 2 - 250, TB + 850, 500, 110, 'Reconnect', () => { relaySend({ t: 'rtc', k: 'hello' }); setStatus('Asked the PC to send the screen again.'); }, { size: 46 });
+    } else {
+      txt(g, 'No PC screen yet', w.cw / 2, TB + 700, 90, '#e8ebf0', true, 'center');
+      txt(g, 'On the PC, open  https://localhost:8443/pad.html  and click the big box', w.cw / 2, TB + 820, 48, '#9fd0ff', false, 'center');
+      txt(g, '(it shares the screen and sends the mouse in one go).', w.cw / 2, TB + 885, 48, '#9fd0ff', false, 'center');
+    }
     txt(g, app.pads > 0 ? 'The PC page is connected.' : 'The PC page is not connected yet.', w.cw / 2, TB + 1010, 44, app.pads > 0 ? '#7fe08a' : '#7d8596', false, 'center');
   }
 }
@@ -4170,6 +4189,7 @@ function relayMsg(m) {
     handleRtc(m);
   } else if (m.t === 'pcc') {
     if (m.k === 'lock') { screenState.padLocked = !!m.v; markAll(); }
+    else if (m.k === 'sharing') { screenState.padSharing = !!m.v; screenState.padState = String(m.state || ''); markAll(); }
     else if (m.k === 'surface') { screenState.surface = m.surface === 'window' ? 'window' : 'monitor'; markAll(); }
   } else if (m.t === 'move' && Number.isFinite(m.dx) && Number.isFinite(m.dy)) {
     onMouseDelta(m.dx, m.dy);

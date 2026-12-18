@@ -202,3 +202,5 @@ A web page cannot move the Windows cursor, so this uses a small helper you start
 - [ ] Layered surfaces (drawing, take-offs overlay, video) are spread apart and the near plane is 10 cm, to stop the flicker that shimmering depth can cause.
 - [ ] Only the last 6 drawings' big textures are kept; older ones are dropped and reloaded on demand.
 - [ ] Zoomed-in sharp tiles are now mipmapped, so they stay smooth in the headset instead of turning aliased after a second.
+- [ ] Moving a window with the PC mouse: hold the left button on the MOVE bar and move the mouse; the window swings around you (right = right, up = up). The wheel moves it in/out, Up/Down arrows resize. (Controllers and desktop mouse still move it by pointing.)
+- [ ] PC screen window now says whether the PC is sharing but the video hasn't arrived (with the connection state) and has a `Reconnect` button. The pad page re-offers by itself every 8 s until connected, and the share is capped at 2560x1440 so the Quest can decode it.
