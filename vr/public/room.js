@@ -9,6 +9,7 @@ import { SHEETS, TAKEOFFS, DOCS, FLAGS, sheetCanvas, dataState, useRealSheets, s
 const TB = 110; // title bar height in canvas px
 const STRIP = 100; // sheet control strip height
 const BAR_H = 220; // HammGrid-style take-off bar under the drawing
+const PRECISION = 0.2; // hold middle with a tool armed: cursor at 20% speed (same as HammGrid)
 const SENS = 2.5; // gaze-warp mouse: canvas px per mouse px
 const LAYOUT_KEY = 'hammgridvr.layout.v1';
 const NAV_KEY = 'hammgridvr.nav.v1';
@@ -67,6 +68,7 @@ const app = {
   grab: null,
   lastCtrl: null,
   mouse: { x: 0, y: 0, have: false },
+  precision: false,
   gaze: { win: null, dwell: 0, hit: null },
   loadedFromSave: false,
   status: 'Ready.',
@@ -2743,8 +2745,9 @@ function onMouseDelta(dx, dy) {
     return;
   }
   if (!c.win) return;
-  c.u = THREE.MathUtils.clamp(c.u + (dx * SENS) / c.win.cw, 0, 1);
-  c.v = THREE.MathUtils.clamp(c.v - (dy * SENS) / c.win.ch, 0, 1);
+  const k = app.precision ? PRECISION : 1;
+  c.u = THREE.MathUtils.clamp(c.u + (dx * SENS * k) / c.win.cw, 0, 1);
+  c.v = THREE.MathUtils.clamp(c.v - (dy * SENS * k) / c.win.ch, 0, 1);
 }
 
 function click(src, ctrl, button = 0) {
@@ -2758,7 +2761,8 @@ function click(src, ctrl, button = 0) {
   // Inside the drawing the mouse steers the drawing (pan, zoom, place points).
   // Everywhere else, or with Alt held, it steers the window itself.
   if (r.pane && !(app.mods.alt && src !== 'ctrl')) {
-    if (button === 1 || button === 2) startPan(c.win, src, false);
+    if (button === 1 && (app.tk.armedId || app.tk.boxTool) && src !== 'ctrl' && isGaze()) { app.precision = true; setStatus('Precision cursor: slow while the middle button is held.'); }
+    else if (button === 1 || button === 2) startPan(c.win, src, false);
     else if (app.tk.armedId || app.tk.boxTool) paneClick(c.win);
     else if (app.mods.ctrl && src !== 'ctrl') selectAt(c.win);
     else startPan(c.win, src, true); // a click without a drag selects the shape under the cursor
@@ -2862,6 +2866,7 @@ function updateCursorMesh() {
   cursorMesh.scale.setScalar(Math.max(0.008, 0.012 * dist));
   const pane = !!c.paneMode;
   cross.visible = pane;
+  for (const m of cross.children) m.material.color.setHex(app.precision ? 0xff2244 : 0x66ff88);
   cursorMesh.children[0].visible = !pane;
   cursorMesh.children[1].visible = !pane;
   cursorMesh.visible = true;
@@ -2893,6 +2898,7 @@ window.addEventListener('pointerdown', (e) => {
 window.addEventListener('pointerup', (e) => {
   if (e.button === 2) lookDrag = false;
   if (e.button === 0 && app.grab && app.grab.src !== 'ctrl') endGrab();
+  if (e.button === 1) app.precision = false;
   if (e.button === 0 || e.button === 1) endPan('mouse');
 });
 window.addEventListener('pointermove', (e) => {
@@ -3091,6 +3097,7 @@ function relayMsg(m) {
     app.cursor.src = 'mouse';
     click('mouse', null, m.b);
   } else if (m.t === 'up' && Number.isInteger(m.b)) {
+    if (m.b === 1) app.precision = false;
     if (m.b === 0 && app.grab && app.grab.src !== 'ctrl') endGrab();
     endPan('mouse');
   } else if (m.t === 'wheel' && Number.isFinite(m.dy)) {

@@ -142,3 +142,9 @@ Needs HammGrid linked (README). Open a real sheet in a drawing window.
 - [ ] Reload the headset page: the screen reappears by itself while the PC page is still sharing. `Stop sharing` (or ending the share from the browser bar) blanks the window.
 - [ ] If the window stays on "No PC screen yet" with sharing on, Windows Firewall is probably blocking the browser's UDP: allow the browser on Private networks.
 - [ ] Not built yet: controlling the PC from inside the headset, audio, clipboard sharing, assembly label editing and templates, editing scale zones, middle-mouse precision cursor, photos/other markup types.
+
+## 18. Precision cursor
+
+- [ ] Arm a take-off item (or a box tool), put the cursor in the drawing and HOLD the middle mouse button: the green crosshair turns red and the cursor moves at 20% speed, like HammGrid's hold-middle precision. Release and it speeds back up, staying where you left it. Left-click places a point while the cursor is slow.
+- [ ] With nothing armed, middle-drag still pans the drawing.
+- [ ] Not built yet: the hold-M magnifier lens, controlling the PC from inside the headset, audio and clipboard sharing, assembly label editing and templates, editing scale zones, photos/other markup types.
