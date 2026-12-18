@@ -95,7 +95,7 @@ public static class R {
   public static volatile int Mode = 0;
   static long beat = 0, rawTick = 0;
   static bool shift, ctrl, alt;
-  static int lx = 0, ly = 0; static bool haveL = false;
+
   static ConcurrentQueue<string> q = new ConcurrentQueue<string>();
   delegate IntPtr HookProc(int n, IntPtr w, IntPtr l);
   static HookProc mp = MouseProc, kp = KeyProc;
@@ -109,12 +109,13 @@ public static class R {
   [DllImport("user32.dll")] static extern void mouse_event(int fl, int dx, int dy, int data, UIntPtr extra);
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte sc, int fl, UIntPtr extra);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] static extern bool GetCursorPos(out W.POINT p);
   [StructLayout(LayoutKind.Sequential)] public struct RID { public ushort page; public ushort usage; public uint flags; public IntPtr target; }
   static long Now() { return DateTime.UtcNow.Ticks / 10000; }
   public static void Beat() { beat = Now(); }
   public static void SetMode(int m) {
-    if (m == 1) { beat = Now(); shift = false; ctrl = false; alt = false; haveL = false; Mode = 1; }
+    if (m == 1) { beat = Now(); shift = false; ctrl = false; alt = false; Mode = 1; }
     else { Mode = 0; ReleaseAll(); }
   }
   public static void ReleaseAll() {
@@ -147,10 +148,12 @@ public static class R {
     int flags = Marshal.ReadInt32(l, 12);
     if ((flags & 1) != 0 || !Failsafe()) return CallNextHookEx(IntPtr.Zero, n, w, l);
     int msg = (int)w;
-    if (msg == 0x200) { // move: swallowed; deltas come from raw input (this is only a fallback)
+    if (msg == 0x200) { // move: swallowed. delta = where Windows wanted to go minus where the cursor really is, then re-centre
       int x = Marshal.ReadInt32(l, 0), y = Marshal.ReadInt32(l, 4);
-      if (Now() - rawTick > 300 && haveL) { int dx = x - lx, dy = y - ly; if (dx != 0 || dy != 0) q.Enqueue("M " + dx + " " + dy); }
-      lx = x; ly = y; haveL = true;
+      W.POINT cur; GetCursorPos(out cur);
+      int dx = x - cur.X, dy = y - cur.Y;
+      if (dx != 0 || dy != 0) q.Enqueue("M " + dx + " " + dy);
+      SetCursorPos(GetSystemMetrics(0) / 2, GetSystemMetrics(1) / 2);
     }
     else if (msg == 0x201) q.Enqueue("B 0 1");
     else if (msg == 0x202) q.Enqueue("B 0 0");
@@ -205,7 +208,6 @@ public static class R {
     RawWin rw = new RawWin();
     RID[] d = new RID[1];
     d[0].page = 1; d[0].usage = 2; d[0].flags = 0x100; d[0].target = rw.Handle; // RIDEV_INPUTSINK
-    RegisterRawInputDevices(d, 1, (uint)Marshal.SizeOf(typeof(RID)));
     SetWindowsHookEx(14, mp, mod, 0);
     SetWindowsHookEx(13, kp, mod, 0);
     Application.Run();

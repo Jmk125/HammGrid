@@ -367,6 +367,12 @@ server.on('upgrade', (req, socket, head) => {
       // able to resolve; swap them for the sender's real address.
       const peerIp = realIp(remoteAddr);
       if (text.includes('.local')) text = text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.local/g, peerIp);
+      if (text.startsWith('{"t":"rtc"')) { // diagnostics for screen-share trouble (no pixels, just kinds and addresses)
+        try {
+          const cands = (text.match(/a=candidate:[^\\]*/g) || []).map((c) => c.split(' ').slice(4, 8).join(' '));
+          fs.appendFileSync(path.join(os.tmpdir(), 'hammgrid-vr-relay.log'), `${new Date().toISOString()} ${role} from ${remoteAddr} rtc ${(text.match(/"k":"(\w+)"/) || [])[1]} headsetIp=${headsetFacingIp} cands=${cands.join(' | ')}\n`);
+        } catch (e) { /* diagnostics only */ }
+      }
       const isPcc = text.startsWith('{"t":"pcc"');
       if (role === 'control') { // the helper talks to the PC page and the headset
         if (isPcc) { for (const x of [...pads, ...headsets]) if (x.readyState === 1) x.send(text); }
