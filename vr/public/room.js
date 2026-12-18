@@ -4205,6 +4205,26 @@ function pcTake(w, u, v) {
   setStatus('Mouse and keyboard handed to the PC. Press Ctrl+Alt+P to bring them back to the room.');
 }
 
+// A point-and-click number pad for the pairing code (no keyboard needed).
+function drawKeypad(w, g) {
+  const code = String(w.pcCode || '');
+  const y0 = TB + STRIP;
+  txt(g, 'Pairing code (shown in the pc-control window on the PC)', w.cw / 2, y0 + 110, 56, '#e8ebf0', true, 'center');
+  let shown = '';
+  for (let i = 0; i < 6; i++) shown += (i < code.length ? code[i] : '_') + ' ';
+  txt(g, shown.trim(), w.cw / 2, y0 + 270, 150, '#ffd166', true, 'center');
+  if (screenState.pairMsg) txt(g, screenState.pairMsg, w.cw / 2, y0 + 360, 52, '#ff8a65', false, 'center');
+  const bw = 400, bh = 260, gap = 30;
+  const x0 = w.cw / 2 - (3 * bw + 2 * gap) / 2;
+  const by = y0 + 420;
+  const press = (d) => { if (code.length < 6) w.pcCode = code + d; screenState.pairMsg = ''; if (w.pcCode.length === 6) pcPair(w); w.dirty = true; };
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Back'];
+  keys.forEach((k, i) => {
+    const x = x0 + (i % 3) * (bw + gap), y = by + Math.floor(i / 3) * (bh + gap);
+    btn(w, g, x, y, bw, bh, k, () => { if (k === 'Clear') { w.pcCode = ''; screenState.pairMsg = ''; w.dirty = true; } else if (k === 'Back') { w.pcCode = code.slice(0, -1); w.dirty = true; } else press(k); }, { size: k.length > 1 ? 70 : 110 });
+  });
+}
+
 function drawScreen(w, g) {
   const mode = !app.pcc ? '' : screenState.remoteOn ? '  |  REMOTE CONTROL ON' : screenState.padLocked === false ? '  |  mouse: PC (Ctrl+Alt+P = back to room)' : '  |  mouse: room (click the screen = PC)';
   drawTitle(w, g, 'PC screen' + mode);
@@ -4212,17 +4232,17 @@ function drawScreen(w, g) {
   g.fillRect(0, TB, w.cw, STRIP);
   if (!app.pcc) txt(g, 'PC control: run pc-control.bat on the PC to let this window control it.', 30, TB + 64, 34, '#7d8596');
   else if (!screenState.paired) {
-    txt(g, 'Pairing code from the pc-control window:', 30, TB + 64, 34, '#c9ced8');
-    field(w, g, 'pcCode', 1010, TB + 12, 400, STRIP - 24, '6 digits', 40);
-    btn(w, g, 1430, TB + 12, 220, STRIP - 24, 'Pair', () => pcPair(w), { size: 38 });
-    if (screenState.pairMsg) txt(g, screenState.pairMsg, 1680, TB + 64, 32, '#ff8a65');
+    txt(g, 'PC control needs the pairing code from the pc-control window.', 30, TB + 64, 32, '#c9ced8');
+    btn(w, g, w.cw - 24 - 460, TB + 12, 460, STRIP - 24, w.keypad ? 'Close keypad' : 'Enter code...', () => { w.keypad = !w.keypad; w.pcCode = ''; w.dirty = true; }, { size: 38, active: !!w.keypad });
+    if (screenState.pairMsg) txt(g, screenState.pairMsg, w.cw - 24 - 500, TB + 64, 32, '#ff8a65', false, 'right');
   } else {
     btn(w, g, 24, TB + 12, 760, STRIP - 24, screenState.remoteOn ? 'Remote control ON (click to stop)' : 'Turn on remote control', () => pcRemoteSet(!screenState.remoteOn), { size: 36, active: screenState.remoteOn });
     txt(g, screenState.remoteOn ? 'Cursor on the screen below = you are using the PC. Ctrl+Alt+K = emergency stop.' : 'Paired. Share the whole screen, then turn it on.', 810, TB + 64, 30, screenState.remoteOn ? '#7fe08a' : '#9aa3b5');
   }
-  if (screenState.live) w.regions.push({ x: 0, y: TB + STRIP, w: w.cw, h: w.ch - TB - STRIP, key: 'pcvid', fn: (u, v) => pcTake(w, u, v) });
   g.fillStyle = '#0b0d11';
   g.fillRect(0, TB + STRIP, w.cw, w.ch - TB - STRIP);
+  if (w.keypad && app.pcc && !screenState.paired) { drawKeypad(w, g); return; }
+  if (screenState.live) w.regions.push({ x: 0, y: TB + STRIP, w: w.cw, h: w.ch - TB - STRIP, key: 'pcvid', fn: (u, v) => pcTake(w, u, v) });
   if (!screenState.live) {
     if (screenState.padSharing) {
       txt(g, 'The PC is sharing, waiting for the video...', w.cw / 2, TB + 700, 70, '#e8ebf0', true, 'center');
@@ -4238,7 +4258,7 @@ function drawScreen(w, g) {
 }
 
 function updateScreenWin(w) {
-  const show = w.kind === 'screen' && screenState.live && screenState.tex;
+  const show = w.kind === 'screen' && screenState.live && screenState.tex && !(w.keypad && app.pcc && !screenState.paired);
   if (!w.vid) {
     if (!show) return;
     w.vid = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: screenState.tex, toneMapped: false }));
@@ -4272,7 +4292,7 @@ function relayMsg(m) {
   } else if (m.t === 'rtc') {
     handleRtc(m);
   } else if (m.t === 'pcc') {
-    if (m.k === 'paired') { screenState.paired = !!m.ok; screenState.pairMsg = m.ok ? '' : (m.locked ? 'Too many wrong codes: restart pc-control.bat.' : 'Wrong code.'); if (m.ok) setStatus('Paired with the PC helper.'); else setStatus(screenState.pairMsg); markAll(); }
+    if (m.k === 'paired') { screenState.paired = !!m.ok; screenState.pairMsg = m.ok ? '' : (m.locked ? 'Too many wrong codes: restart pc-control.bat.' : 'Wrong code.'); if (m.ok) { setStatus('Paired with the PC helper.'); for (const sw of app.wins) if (sw.kind === 'screen') { sw.keypad = false; sw.pcCode = ''; } } else setStatus(screenState.pairMsg); markAll(); }
     else if (m.k === 'remote') {
       if (!m.on) { if (screenState.remoteOn) setStatus('Remote control off: the PC has its mouse and keyboard back.'); remoteReset(); if (m.err) setStatus(m.err); }
       else { screenState.remoteOn = true; setStatus('Remote control ON: put the cursor on the PC screen window to use the PC. Ctrl+Alt+K stops it.'); }
