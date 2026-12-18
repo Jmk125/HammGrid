@@ -199,8 +199,10 @@ qualSel.addEventListener('change', async () => {
 
 let offerTries = 0;
 function reportShare(state) { send({ t: 'pcc', k: 'sharing', v: !!stream, state }); }
+let lastOfferAt = 0;
 async function makeOffer() {
   if (!stream) return;
+  lastOfferAt = Date.now();
   const myTry = ++offerTries;
   if (pc) { try { pc.close(); } catch (e) { /* already closed */ } }
   pc = new RTCPeerConnection({ iceServers: [] });
@@ -233,15 +235,15 @@ async function makeOffer() {
   });
   const st = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
   send({ t: 'pcc', k: 'surface', surface: st.displaySurface || 'monitor' });
-  send({ t: 'rtc', k: 'offer', sdp: pc.localDescription.sdp });
+  send({ t: 'rtc', k: 'offer', id: myTry, sdp: pc.localDescription.sdp });
   reportShare('offered');
   // If the headset has not connected after a while (page reloaded, packet lost), offer again.
   setTimeout(() => { if (stream && pc && myTry === offerTries && pc.connectionState !== 'connected' && offerTries < 6) makeOffer(); }, 8000);
 }
 
 async function onRtc(m) {
-  if (m.k === 'hello') { if (stream) makeOffer(); }
-  else if (m.k === 'answer' && pc && typeof m.sdp === 'string') {
+  if (m.k === 'hello') { if (stream && Date.now() - lastOfferAt > 1500) makeOffer(); }
+  else if (m.k === 'answer' && pc && typeof m.sdp === 'string' && (m.id === undefined || m.id === offerTries)) {
     try { await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp }); } catch (e) { /* stale answer */ }
   }
 }

@@ -4141,7 +4141,7 @@ async function handleRtc(m) {
         const t = setTimeout(res, 2500);
         pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(); } });
       });
-      relaySend({ t: 'rtc', k: 'answer', sdp: pc.localDescription.sdp });
+      relaySend({ t: 'rtc', k: 'answer', id: m.id, sdp: pc.localDescription.sdp });
     } catch (e) {
       setStatus('PC screen: could not connect.');
     }
