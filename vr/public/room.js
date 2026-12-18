@@ -26,10 +26,11 @@ const DIMS = {
   documents: { cw: 1536, ch: 2048, w: 0.9 },
   flags: { cw: 1536, ch: 2048, w: 0.9 },
   screen: { cw: 3072, ch: TB + 1728, w: 1.8 },
+  photo: { cw: 1536, ch: TB + 1300 + 130, w: 1.0 },
   nav: { cw: 3072, ch: 220, w: 1.5 },
   puck: { cw: 256, ch: 256, w: 0.09 },
 };
-const KIND_LABEL = { drawings: 'Drawings', takeoffs: 'Take-offs', documents: 'Documents', flags: 'Flags', screen: 'PC screen' };
+const KIND_LABEL = { drawings: 'Drawings', takeoffs: 'Take-offs', documents: 'Documents', flags: 'Flags', screen: 'PC screen', photo: 'Photo' };
 
 // ---------- three.js basics ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -110,7 +111,7 @@ const app = {
   pcc: 0, // pc-control.js helpers connected
   pads: 0, // PC companion pages connected to the relay
   navOff: new THREE.Vector3(),
-  tk: { assemblies: [], assembly: null, omit: null, extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
+  tk: { assemblies: [], assembly: null, omit: null, extra: new Set(), folders: [], items: [], byId: new Map(), armedId: null, mode: 'points', draft: [], draftWin: null, arc: null, undo: [], redo: [], lastClick: 0, axisLock: false, snap: false, snapHit: null, spaced: false, spacedCont: false, spacedEnds: false, hidden: new Set(), pinned: new Map(), sel: null, selItemId: null, boxTool: null, boxStart: null, flags: [], flagSel: null, mk: { tool: null, color: '#e11d48', text: '' }, mkSel: null, subInto: null, contInto: null, contSeed: 0, confirm: null },
   mods: { shift: false, ctrl: false, alt: false },
   pan: null, // { win, ax, ay, src } a drawing being dragged
   cursor: { win: null, u: 0.5, v: 0.5, src: 'mouse' },
@@ -357,6 +358,7 @@ function drawWin(w) {
   g.fillRect(0, 0, w.cw, w.ch);
   if (w.kind === 'drawings') return w.mode === 'sheet' ? drawSheet(w, g) : drawSheetList(w, g);
   if (w.kind === 'screen') return drawScreen(w, g);
+  if (w.kind === 'photo') return drawPhoto(w, g);
   if (w.kind === 'takeoffs') return drawTakeoffs(w, g);
   if (w.kind === 'flags' && dataState.mode === 'real') return drawFlags(w, g);
   return drawSimpleList(w, g, w.kind === 'documents' ? DOCS : FLAGS);
@@ -620,6 +622,7 @@ function drawTakeoffs(w, g) {
   if (w.tmode === 'assemblies') return drawAssemblies(w, g);
   if (w.tmode === 'asmform') return drawAsmForm(w, g);
   if (w.tmode === 'asmtpls') return drawAsmTemplates(w, g);
+  if (w.tmode === 'markups') return drawMarkupsPanel(w, g);
   if (w.tmode === 'templates' || w.tmode === 'existing') return drawPicker(w, g);
   const a = activeWin();
   const s = a ? SHEETS[a.sheetIdx] : null;
@@ -642,10 +645,11 @@ function drawTakeoffs(w, g) {
     toolIcon(g, t, x + tw / 2, TB + 154, '#fff');
     txt(g, t[0].toUpperCase() + t.slice(1), x + tw / 2, TB + 206, 28, '#dfe6f5', false, 'center');
   });
-  const b3 = (w.cw - 48 - 24) / 3;
-  btn(w, g, 24, TB + 236, b3, 80, 'Template...', () => { w.tmode = 'templates'; w.scroll = 0; loadTemplates(w); }, { size: 30 });
-  btn(w, g, 36 + b3, TB + 236, b3, 80, 'Existing...', () => { w.tmode = 'existing'; w.scroll = 0; w.dirty = true; }, { size: 30 });
-  btn(w, g, 48 + 2 * b3, TB + 236, b3, 80, 'Assemblies...', () => { w.tmode = 'assemblies'; w.scroll = 0; w.dirty = true; }, { size: 30, active: !!tk.assembly });
+  const b3 = (w.cw - 48 - 36) / 4;
+  btn(w, g, 24, TB + 236, b3, 80, 'Template...', () => { w.tmode = 'templates'; w.scroll = 0; loadTemplates(w); }, { size: 26 });
+  btn(w, g, 36 + b3, TB + 236, b3, 80, 'Existing...', () => { w.tmode = 'existing'; w.scroll = 0; w.dirty = true; }, { size: 26 });
+  btn(w, g, 48 + 2 * b3, TB + 236, b3, 80, 'Assemblies', () => { w.tmode = 'assemblies'; w.scroll = 0; w.dirty = true; }, { size: 26, active: !!tk.assembly });
+  btn(w, g, 60 + 3 * b3, TB + 236, b3, 80, 'Markups', () => { w.tmode = 'markups'; w.scroll = 0; w.dirty = true; }, { size: 26, active: tk.boxTool === 'markup' });
   field(w, g, 'search', 24, TB + 332, w.cw - 48, 76, 'Search take-offs...', 38);
 
   const onSheet = itemsOnSheet(d);
@@ -1356,6 +1360,7 @@ async function loadSD(d) {
     ]);
     d.zones = zr.zones || [];
     d.instances = ir.instances || [];
+    d.markups = await loadMarkupsFor(d);
     d.state = 'ready';
   } catch (err) {
     d.state = 'error';
@@ -1633,6 +1638,7 @@ function drawOverlay(w, d) {
     if (gm.description) { c.font = 'bold 22px Arial'; c.fillStyle = '#000'; c.fillText(gm.description.slice(0, 30), x0 + 7, y0 - 7); c.fillStyle = '#ffb066'; c.fillText(gm.description.slice(0, 30), x0 + 6, y0 - 8); }
     c.restore();
   }
+  drawMarkupsOverlay(w, d, c, k, P);
   for (const inst of d.instances) {
     const g = inst.geometry;
     if (!g || !g.points || !g.points.length || tk.hidden.has(inst.item_id)) continue;
@@ -1714,8 +1720,10 @@ function drawOverlay(w, d) {
       c.save();
       c.setLineDash([12, 8]);
       c.lineWidth = 4;
-      c.strokeStyle = tk.boxTool === 'pop' ? '#4fc3f7' : tk.boxTool === 'assembly' ? '#43a047' : '#f97316';
-      c.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+      c.strokeStyle = tk.boxTool === 'pop' ? '#4fc3f7' : tk.boxTool === 'assembly' ? '#43a047' : tk.boxTool === 'markup' ? tk.mk.color : '#f97316';
+      const mt = tk.boxTool === 'markup' ? tk.mk.tool : null;
+      if (mt === 'line' || mt === 'arrow' || mt === 'photo') { c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); }
+      else c.strokeRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
       c.restore();
     }
   }
@@ -2148,7 +2156,7 @@ function armRaw(id) {
   const tk = app.tk;
   commitIfValid();
   if (tk.armedId !== id) tk.omit = null;
-  if (tk.boxTool === 'assembly') { tk.boxTool = null; tk.assembly = null; tk.boxStart = null; }
+  if (tk.boxTool === 'assembly' || tk.boxTool === 'markup') { tk.boxTool = null; tk.assembly = null; tk.mk.tool = null; tk.boxStart = null; }
   tk.armedId = id;
   tk.selItemId = null;
   tk.sel = null; app.tk.extra.clear();
@@ -2465,7 +2473,11 @@ function selectAt(w) {
   if (inst) app.tk.selItemId = null;
   else {
     const fl = hitFlag(d, pt);
-    if (fl) { openFlagForm(findFlagsWin(), fl); setStatus('Flag selected. Edit it in the Flags window.'); } else app.tk.flagSel = null;
+    const mk = fl ? null : hitMarkup(w, d, pt);
+    tk.mkSel = mk ? mk.id : null;
+    if (fl) { openFlagForm(findFlagsWin(), fl); setStatus('Flag selected. Edit it in the Flags window.'); }
+    else if (mk) { app.tk.flagSel = null; if (mk.type === 'photo') openPhotoViewer(mk); else setStatus(`${mk.type} markup selected. Delete removes it; Take-offs > Markups publishes it.`); }
+    else app.tk.flagSel = null;
   }
   markAll();
   markOverlays();
@@ -2530,11 +2542,12 @@ function takeoffKey(e) {
   if (e.ctrlKey && k === 'z' && !e.shiftKey) { undoLast(); return true; }
   if (e.ctrlKey && (k === 'y' || (k === 'z' && e.shiftKey))) { redoLast(); return true; }
   if (k === 'Delete' && tk.sel && !tk.armedId) { deleteSel(); return true; }
+  if (k === 'Delete' && tk.mkSel && !tk.armedId) { deleteMarkup(); return true; }
   if (k === 'Escape' && !tk.armedId && (tk.sel || tk.selItemId || tk.confirm)) { tk.sel = null; app.tk.extra.clear(); tk.selItemId = null; tk.confirm = null; markAll(); markOverlays(); return true; }
   if (!e.ctrlKey && !e.altKey && !e.metaKey) {
     if (k === 'f') { setBoxTool('flag'); return true; }
     if (k === 'p' && !tk.armedId && app.cursor.win && app.cursor.win.kind === 'drawings' && app.cursor.paneMode) { setBoxTool('pop'); return true; }
-    if (k === 'Escape' && tk.boxTool) { tk.boxTool = null; tk.boxStart = null; tk.assembly = null; setStatus('Stopped.'); markAll(); markOverlays(); return true; }
+    if (k === 'Escape' && tk.boxTool) { tk.mk.tool = null; tk.boxTool = null; tk.boxStart = null; tk.assembly = null; setStatus('Stopped.'); markAll(); markOverlays(); return true; }
   }
   if (!tk.armedId) return false;
   const it = tk.byId.get(tk.armedId);
@@ -2562,6 +2575,7 @@ function setBoxTool(name) {
   if (tk.boxTool === name) name = null;
   if (name && tk.armedId) stopTakeoff();
   tk.boxTool = name;
+  tk.mk.tool = null;
   tk.assembly = null;
   tk.boxStart = null;
   tk.sel = null; app.tk.extra.clear();
@@ -2576,6 +2590,7 @@ function boxClick(w) {
   if (d.state !== 'ready' || !w.view) return;
   const pt = cursorSheetPoint(w);
   if (!pt) return;
+  if (tk.boxTool === 'markup') { markupClick(w, d, pt); return; }
   if (!tk.boxStart || tk.boxStart.w !== w) { tk.boxStart = { w, pt }; setStatus('Now click the opposite corner.'); markOverlays(); return; }
   const a = tk.boxStart.pt;
   tk.boxStart = null;
@@ -2618,6 +2633,322 @@ function popOut(w, box) {
   placeAround(nw, f, 38 - 16 * (n % 5), 1.5, f.pos.y + 0.05);
   setStatus(`Popped out ${nw.label}. It has its own pan and zoom, and you can take off in it.`);
   markAll();
+}
+
+// ---------- markups: line, arrow, rectangle, cloud, text and photo pins (HammGrid's own markups) ----------
+const MK_TOOLS = [['line', 'Line'], ['arrow', 'Arrow'], ['rect', 'Rectangle'], ['cloud-small', 'Cloud'], ['cloud-large', 'Big cloud'], ['text', 'Text'], ['photo', 'Photo pin']];
+const MK_COLORS = ['#e11d48', '#2563eb', '#16a34a', '#eab308', '#f97316', '#111827', '#ffffff'];
+const CLOUD_BUMP = { 'cloud-small': 14, 'cloud-large': 30 };
+const PHOTO_COLORS = { empty: '#e11d48', linked: '#2563eb' };
+
+async function loadMarkupsFor(d) {
+  try { return ((await hgApi('GET', `/sheets/${d.sheet.id}/markups`)).markups || []).filter((m) => m.type !== 'flag'); } catch (e) { return []; }
+}
+async function reloadMarkups(d) {
+  d.markups = await loadMarkupsFor(d);
+  markAll();
+  markOverlays();
+}
+
+function armMarkup(tool) {
+  const tk = app.tk;
+  if (tk.mk.tool === tool && tk.boxTool === 'markup') { stopMarkup(); return; }
+  if (tool === 'text' && !(tk.mk.text || '').trim()) { setStatus('Type the text in the box first, then pick Text and click where it goes.'); return; }
+  if (tk.armedId) stopTakeoff();
+  tk.assembly = null;
+  tk.boxTool = 'markup';
+  tk.mk.tool = tool;
+  tk.boxStart = null;
+  tk.sel = null; tk.extra.clear();
+  setStatus(tool === 'text' ? 'Text: click where it goes (Esc stops).' : tool === 'photo' ? 'Photo pin: click the spot, then click the way the camera faces (Esc stops).' : `${MK_TOOLS.find((t) => t[0] === tool)[1]}: click two points (Esc stops).`);
+  markAll();
+  markOverlays();
+}
+function stopMarkup() {
+  const tk = app.tk;
+  tk.mk.tool = null;
+  if (tk.boxTool === 'markup') tk.boxTool = null;
+  tk.boxStart = null;
+  setStatus('Stopped.');
+  markAll();
+  markOverlays();
+}
+
+async function createMarkup(d, type, geometry, style) {
+  try {
+    const r = await hgApi('POST', `/sheets/${d.sheet.id}/markups`, { type, geometry, style });
+    await reloadMarkups(d);
+    app.tk.mkSel = r.markup.id;
+    setStatus(`${type === 'photo' ? 'Photo pin' : type} placed (private to you; publish it from Take-offs > Markups). Click another spot or press Esc.`);
+  } catch (err) { setStatus(`Could not place it: ${err.message}`); }
+}
+
+function markupClick(w, d, pt) {
+  const tk = app.tk;
+  const tool = tk.mk.tool;
+  const style = { color: tk.mk.color, strokeWidth: 2 };
+  if (tool === 'text') {
+    const text = (tk.mk.text || '').trim();
+    if (!text) { setStatus('Type the text in Take-offs > Markups first.'); return; }
+    createMarkup(d, 'text', { x: pt.x / d.W, y: pt.y / d.H, text }, { color: tk.mk.color, fontSize: 20 });
+    return;
+  }
+  if (!tk.boxStart || tk.boxStart.w !== w) { tk.boxStart = { w, pt }; setStatus(tool === 'photo' ? 'Now click the direction the camera faces.' : 'Now click the second point.'); markOverlays(); return; }
+  const a = tk.boxStart.pt;
+  tk.boxStart = null;
+  markOverlays();
+  if (tool === 'line' || tool === 'arrow') {
+    if (Math.hypot(pt.x - a.x, pt.y - a.y) < 10) { setStatus('Too short, dropped.'); return; }
+    createMarkup(d, tool, { x1: a.x / d.W, y1: a.y / d.H, x2: pt.x / d.W, y2: pt.y / d.H }, style);
+  } else if (tool === 'photo') {
+    const dx = pt.x - a.x, dy = pt.y - a.y;
+    let deg = Math.hypot(dx, dy) < 4 ? 0 : (Math.atan2(dx, -dy) * 180) / Math.PI;
+    if (deg < 0) deg += 360;
+    createMarkup(d, 'photo', { x: a.x / d.W, y: a.y / d.H, direction: deg }, { color: PHOTO_COLORS.empty, strokeWidth: 2 });
+  } else {
+    const bw = Math.abs(pt.x - a.x), bh = Math.abs(pt.y - a.y);
+    if (bw < 10 || bh < 10) { setStatus('Too small, dropped.'); return; }
+    const geom = { x: Math.min(a.x, pt.x) / d.W, y: Math.min(a.y, pt.y) / d.H, w: bw / d.W, h: bh / d.H };
+    if (tool === 'rect') createMarkup(d, 'rect', geom, style);
+    else createMarkup(d, 'cloud', geom, { ...style, bumpSize: CLOUD_BUMP[tool] });
+  }
+}
+
+const mkSelected = (d) => (d.markups || []).find((m) => m.id === app.tk.mkSel) || null;
+
+async function deleteMarkup() {
+  const w = activeWin();
+  const d = w ? winSD(w) : null;
+  const m = d ? mkSelected(d) : null;
+  if (!m) return;
+  try {
+    await hgApi('DELETE', `/markups/${m.id}`);
+    app.tk.mkSel = null;
+    await reloadMarkups(d);
+    setStatus('Markup deleted.');
+  } catch (err) { setStatus(`Could not delete: ${err.message}`); }
+}
+async function setMarkupVisibility(m, d, vis) {
+  try { await hgApi('PATCH', `/markups/${m.id}`, { visibility: vis }); await reloadMarkups(d); setStatus(vis === 'published' ? 'Markup published (everyone sees it).' : 'Markup is private again.'); } catch (err) { setStatus(`Could not change it: ${err.message}`); }
+}
+
+function cloudPts(x, y, w, h, bump) {
+  const per = 2 * (Math.max(w, 1) + Math.max(h, 1));
+  const n = Math.max(4, Math.round(per / bump));
+  const at = (dd) => (dd <= w ? { x: x + dd, y } : dd <= w + h ? { x: x + w, y: y + dd - w } : dd <= 2 * w + h ? { x: x + w - (dd - w - h), y: y + h } : { x, y: y + h - (dd - 2 * w - h) });
+  const pts = [];
+  for (let i = 0; i <= n; i++) pts.push(at((per * i) / n));
+  return pts;
+}
+
+function wrapText(c, text, maxW) {
+  const lines = [];
+  for (const para of String(text || '').split('\n')) {
+    let line = '';
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      const t = line ? `${line} ${word}` : word;
+      if (c.measureText(t).width <= maxW || !line) line = t; else { lines.push(line); line = word; }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function drawMarkupsOverlay(w, d, c, k, P) {
+  const zoom = w.view.zoom * k; // overlay px per sheet unit
+  const sel = app.tk.mkSel;
+  for (const m of d.markups || []) {
+    const g = m.geometry || {};
+    const col = (m.style && m.style.color) || '#e11d48';
+    const lw = Math.max(3, ((m.style && m.style.strokeWidth) || 2) * 1.6);
+    c.save();
+    c.globalAlpha = m.visibility === 'published' ? 1 : 0.8;
+    c.strokeStyle = col;
+    c.fillStyle = col;
+    c.lineWidth = lw;
+    if (m.type === 'line' || m.type === 'arrow') {
+      const [x1, y1] = P({ x: g.x1 * d.W, y: g.y1 * d.H });
+      const [x2, y2] = P({ x: g.x2 * d.W, y: g.y2 * d.H });
+      if (m.id === sel) { c.save(); c.strokeStyle = '#fff'; c.lineWidth = lw + 8; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore(); }
+      c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+      if (m.type === 'arrow') {
+        const a = Math.atan2(y2 - y1, x2 - x1), hl = 22;
+        c.beginPath(); c.moveTo(x2, y2); c.lineTo(x2 - hl * Math.cos(a - 0.4), y2 - hl * Math.sin(a - 0.4)); c.lineTo(x2 - hl * Math.cos(a + 0.4), y2 - hl * Math.sin(a + 0.4)); c.closePath(); c.fill();
+      }
+    } else if (m.type === 'rect' || m.type === 'cloud') {
+      const [x0, y0] = P({ x: g.x * d.W, y: g.y * d.H });
+      const [x1, y1] = P({ x: (g.x + g.w) * d.W, y: (g.y + g.h) * d.H });
+      const trace = () => {
+        if (m.type === 'rect') { c.beginPath(); c.rect(x0, y0, x1 - x0, y1 - y0); return; }
+        const bump = (m.style && m.style.bumpSize) || 14;
+        const pts = cloudPts(g.x * d.W, g.y * d.H, g.w * d.W, g.h * d.H, bump);
+        const cx = (g.x + g.w / 2) * d.W, cy = (g.y + g.h / 2) * d.H;
+        c.beginPath();
+        pts.forEach((p, i) => {
+          const [px, py] = P(p);
+          if (!i) { c.moveTo(px, py); return; }
+          const q = pts[i - 1], mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+          const nx = mx - cx, ny = my - cy, len = Math.hypot(nx, ny) || 1;
+          const [qx, qy] = P({ x: mx + (nx / len) * bump * 0.5, y: my + (ny / len) * bump * 0.5 });
+          c.quadraticCurveTo(qx, qy, px, py);
+        });
+        c.closePath();
+      };
+      if (m.id === sel) { c.save(); c.strokeStyle = '#fff'; c.lineWidth = lw + 8; trace(); c.stroke(); c.restore(); }
+      trace(); c.stroke();
+    } else if (m.type === 'text') {
+      const [x, y] = P({ x: g.x * d.W, y: g.y * d.H });
+      const fs = Math.max(10, ((m.style && m.style.fontSize) || 20) * zoom * 0.9);
+      if (g.w > 0 && g.h > 0) {
+        const [x1, y1] = P({ x: (g.x + g.w) * d.W, y: (g.y + g.h) * d.H });
+        c.fillStyle = 'rgba(255,255,255,0.85)';
+        c.fillRect(x, y, x1 - x, y1 - y);
+        c.strokeRect(x, y, x1 - x, y1 - y);
+        let f = Math.min(fs, (y1 - y) * 0.8), lines;
+        for (; f > 8; f -= 2) { c.font = `${f}px Arial`; lines = wrapText(c, g.text, x1 - x - 14); if (lines.length * f * 1.25 <= y1 - y - 8) break; }
+        c.font = `${f}px Arial`; lines = wrapText(c, g.text, x1 - x - 14);
+        c.fillStyle = col;
+        lines.forEach((ln, i) => c.fillText(ln, x + 7, y + 4 + f * (1.05 + i * 1.25)));
+      } else {
+        c.font = `${fs}px Arial`;
+        const lines = String(g.text || '').split('\n');
+        if (m.id === sel) { c.fillStyle = 'rgba(255,255,255,0.5)'; c.fillRect(x - 4, y - fs, Math.max(...lines.map((l) => c.measureText(l).width)) + 8, lines.length * fs * 1.2 + 8); c.fillStyle = col; }
+        lines.forEach((ln, i) => c.fillText(ln, x, y + i * fs * 1.2));
+      }
+    } else if (m.type === 'photo') {
+      const [x, y] = P({ x: g.x * d.W, y: g.y * d.H });
+      const pc = m.linked_document_id ? PHOTO_COLORS.linked : PHOTO_COLORS.empty;
+      const dir = ((g.direction || 0) * Math.PI) / 180, L = 36, sp = (24 * Math.PI) / 180;
+      c.globalAlpha *= 0.4;
+      c.fillStyle = pc;
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + L * Math.sin(dir - sp), y - L * Math.cos(dir - sp)); c.lineTo(x + L * Math.sin(dir + sp), y - L * Math.cos(dir + sp)); c.closePath(); c.fill();
+      c.globalAlpha = m.visibility === 'published' ? 1 : 0.85;
+      c.beginPath(); c.arc(x, y, 12, 0, Math.PI * 2); c.fillStyle = pc; c.fill();
+      c.lineWidth = m.id === sel ? 6 : 3; c.strokeStyle = '#fff'; c.stroke();
+    }
+    c.restore();
+  }
+}
+
+function hitMarkup(w, d, pt) {
+  const tol = 14 / w.view.zoom;
+  let best = null, bd = Infinity;
+  for (const m of d.markups || []) {
+    const g = m.geometry || {};
+    let dist = Infinity;
+    if (m.type === 'line' || m.type === 'arrow') dist = distSeg(pt, { x: g.x1 * d.W, y: g.y1 * d.H }, { x: g.x2 * d.W, y: g.y2 * d.H });
+    else if (m.type === 'rect' || m.type === 'cloud') {
+      const x0 = g.x * d.W, y0 = g.y * d.H, x1 = (g.x + g.w) * d.W, y1 = (g.y + g.h) * d.H;
+      if (pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1) dist = tol * 0.4 + Math.min(Math.min(pt.x - x0, x1 - pt.x, pt.y - y0, y1 - pt.y), tol) * 0.5; // inside counts; edges win over interiors
+    } else if (m.type === 'text') {
+      const x0 = g.x * d.W, y0 = g.y * d.H;
+      const fs = (m.style && m.style.fontSize) || 20;
+      const bw = g.w > 0 ? g.w * d.W : Math.max(40, String(g.text || '').length * fs * 0.55), bh = g.h > 0 ? g.h * d.H : fs * 1.3;
+      const top = g.w > 0 ? y0 : y0 - fs;
+      if (pt.x >= x0 && pt.x <= x0 + bw && pt.y >= top && pt.y <= top + bh) dist = tol * 0.6;
+    } else if (m.type === 'photo') dist = Math.hypot(pt.x - g.x * d.W, pt.y - g.y * d.H);
+    if (dist <= tol && dist < bd) { best = m; bd = dist; }
+  }
+  return best;
+}
+
+// ---- photo viewer window ----
+async function openPhotoViewer(m) {
+  let pw = app.wins.find((x) => x.kind === 'photo');
+  if (!pw) { pw = addWin('photo'); const f = headFrame(); placeAround(pw, f, 24, 1.3, f.pos.y); }
+  pw.photoV = { markup: m, versions: [], idx: 0, loading: !!m.linked_document_id, name: '' };
+  select(pw);
+  pw.dirty = true;
+  if (!m.linked_document_id) { setStatus('This photo pin has no photo yet (it is red). Attach photos from the PC or iPad.'); return; }
+  try {
+    const r = await hgApi('GET', `/documents/${m.linked_document_id}`);
+    pw.photoV.versions = r.versions || [];
+    pw.photoV.name = (r.document && r.document.name) || '';
+    pw.photoV.idx = Math.max(0, pw.photoV.versions.findIndex((v) => v.id === (r.document && r.document.current_version_id)));
+    setStatus(`${pw.photoV.versions.length} photo${pw.photoV.versions.length === 1 ? '' : 's'} on this pin.`);
+  } catch (err) { setStatus(`Could not load the photos: ${err.message}`); }
+  pw.photoV.loading = false;
+  pw.dirty = true;
+}
+
+function drawPhoto(w, g) {
+  drawTitle(w, g, 'Photo');
+  g.fillStyle = '#0b0d11';
+  g.fillRect(0, TB, w.cw, w.ch - TB);
+  const pv = w.photoV;
+  if (!pv) { txt(g, 'Click a blue photo pin on a drawing.', w.cw / 2, TB + 500, 44, '#9aa3b5', false, 'center'); return; }
+  const v = pv.versions[pv.idx];
+  if (!pv.markup.linked_document_id) { txt(g, 'No photo on this pin yet.', w.cw / 2, TB + 500, 48, '#ffb4a8', false, 'center'); return; }
+  if (pv.loading || !v) { txt(g, 'Loading...', w.cw / 2, TB + 500, 48, '#9aa3b5', false, 'center'); return; }
+  const img = hgImage(`/hg/document-versions/${v.id}/preview`);
+  const ah = 1300;
+  if (!img) txt(g, 'Loading the photo...', w.cw / 2, TB + ah / 2, 44, '#9aa3b5', false, 'center');
+  else {
+    const sc = Math.min(w.cw / img.width, ah / img.height);
+    const iw = img.width * sc, ih = img.height * sc;
+    g.drawImage(img, (w.cw - iw) / 2, TB + (ah - ih) / 2, iw, ih);
+  }
+  const by = TB + ah + 18;
+  const n = pv.versions.length;
+  btn(w, g, 24, by, 220, 94, 'Prev', () => { pv.idx = (pv.idx + n - 1) % n; w.dirty = true; }, { size: 38 });
+  btn(w, g, w.cw - 244, by, 220, 94, 'Next', () => { pv.idx = (pv.idx + 1) % n; w.dirty = true; }, { size: 38 });
+  txt(g, `${pv.idx + 1} / ${n}   ${(v.revision_name || pv.name || '').slice(0, 30)}`, w.cw / 2, by + 62, 36, '#dfe6f5', false, 'center');
+}
+
+// ---- Take-offs window > Markups ----
+function drawMarkupsPanel(w, g) {
+  const tk = app.tk;
+  const a = activeWin();
+  const d = a ? winSD(a) : null;
+  txt(g, 'Markups', 40, TB + 70, 50, '#fff', true);
+  txt(g, 'HammGrid markups, private to you until published.', 40, TB + 118, 28, '#9aa3b5');
+  const tw = (w.cw - 48 - 3 * 14) / 4;
+  MK_TOOLS.forEach(([key, label], i) => {
+    const x = 24 + (i % 4) * (tw + 14), y = TB + 150 + Math.floor(i / 4) * 100;
+    btn(w, g, x, y, tw, 88, label, () => armMarkup(key), { size: 28, active: tk.boxTool === 'markup' && tk.mk.tool === key });
+  });
+  const cy = TB + 360;
+  txt(g, 'Color', 40, cy + 50, 30, '#c9ced8');
+  MK_COLORS.forEach((col, i) => {
+    const x = 200 + i * 100;
+    btn(w, g, x, cy, 84, 70, '', () => { tk.mk.color = col; w.dirty = true; markOverlays(); }, {});
+    g.fillStyle = col; g.fillRect(x + 12, cy + 12, 60, 46);
+    if (tk.mk.color === col) { g.strokeStyle = '#2f8fff'; g.lineWidth = 6; g.strokeRect(x + 6, cy + 6, 72, 58); }
+  });
+  txt(g, 'Text to place (click the box, type, then pick Text):', 40, cy + 124, 28, '#9aa3b5');
+  tk.mk.textKey = 'mkText';
+  field(w, g, 'mkText', 24, cy + 140, w.cw - 48, 84, 'e.g. Verify with architect', 38);
+  tk.mk.text = w.mkText || '';
+  if (tk.boxTool === 'markup') btn(w, g, w.cw - 244, TB + 20, 220, 80, 'Stop', stopMarkup, { size: 34, active: true });
+
+  const y0 = cy + 250;
+  txt(g, d ? `On ${d.sheet.number}:` : 'Look at a drawing to see its markups.', 40, y0 + 38, 34, '#fff', true);
+  const list = d ? (d.markups || []) : [];
+  const rowH = 96, ry = y0 + 60;
+  const room = Math.max(1, Math.floor((w.ch - ry - 240) / rowH));
+  w.scroll = Math.max(0, Math.min(w.scroll, Math.max(0, list.length - room)));
+  if (d && !list.length) txt(g, 'No markups on this sheet yet.', 40, ry + 50, 30, '#7d8596');
+  list.slice(w.scroll, w.scroll + room).forEach((m, i) => {
+    const y = ry + i * rowH, on = tk.mkSel === m.id;
+    btn(w, g, 24, y, w.cw - 48, rowH - 8, '', () => { tk.mkSel = m.id; if (m.type === 'photo') openPhotoViewer(m); w.dirty = true; markOverlays(); });
+    if (on) { g.strokeStyle = '#2f8fff'; g.lineWidth = 6; rrect(g, 24, y, w.cw - 48, rowH - 8, 18); g.stroke(); }
+    g.fillStyle = (m.style && m.style.color) || '#e11d48';
+    g.fillRect(44, y + 22, 24, 40);
+    const g0 = m.geometry || {};
+    const desc = m.type === 'text' ? `"${String(g0.text || '').slice(0, 26)}"` : m.type === 'photo' ? (m.linked_document_id ? 'photo attached' : 'no photo yet') : '';
+    txt(g, `${m.type}  ${desc}`.slice(0, 34), 90, y + 42, 32, '#fff');
+    txt(g, `${m.visibility === 'published' ? 'Published' : 'Private'}  -  ${m.author_name || ''}`.slice(0, 44), 90, y + 76, 26, '#9fd0ff');
+  });
+  const sel = d ? mkSelected(d) : null;
+  const by = w.ch - 112;
+  if (sel) {
+    btn(w, g, 24, by, 360, 92, sel.visibility === 'published' ? 'Make private' : 'Publish', () => setMarkupVisibility(sel, d, sel.visibility === 'published' ? 'private' : 'published'), { size: 34 });
+    if (!w.mkConfirm) btn(w, g, 400, by, 220, 92, 'Delete', () => { w.mkConfirm = true; w.dirty = true; }, { size: 36 });
+    else btn(w, g, 400, by, 300, 92, 'Really delete?', () => { w.mkConfirm = false; deleteMarkup(); }, { size: 32, active: true });
+  }
+  btn(w, g, w.cw - 540, by, 150, 92, 'Back', () => { w.tmode = 'list'; w.dirty = true; }, { size: 36 });
+  btn(w, g, w.cw - 380, by, 150, 92, 'Up', () => { w.scroll = Math.max(0, w.scroll - room); w.dirty = true; }, { size: 34 });
+  btn(w, g, w.cw - 220, by, 190, 92, 'Down', () => { w.scroll += room; w.dirty = true; }, { size: 34 });
 }
 
 // ---------- flags ----------
@@ -2807,7 +3138,7 @@ function preset(name) {
 
 function saveLayout() {
   const data = app.wins
-    .filter((w) => w !== app.nav && w !== app.puck)
+    .filter((w) => w !== app.nav && w !== app.puck && w.kind !== 'photo')
     .map((w) => ({
       kind: w.kind, mode: w.mode, sheetIdx: w.sheetIdx, width: w.width, follow: w.follow, floating: w.floating, label: w.label, box: w.box,
       pos: w.group.position.toArray(), quat: w.group.quaternion.toArray(),
@@ -3427,7 +3758,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 app.fn = {
-    armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+    armMarkup, stopMarkup, markupClick, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 
