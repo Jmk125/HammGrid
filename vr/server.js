@@ -381,7 +381,9 @@ server.on('upgrade', (req, socket, head) => {
         return;
       }
       if (role === 'pad') {
-        for (const h of headsets) if (h.readyState === 1) h.send(text);
+        // screen-share signalling goes only to the newest headset page, so an old tab left open cannot answer instead of it
+        const targets = text.startsWith('{"t":"rtc"') ? [[...headsets].pop()] : [...headsets];
+        for (const h of targets) if (h && h.readyState === 1) h.send(text);
         if (isPcc) for (const c of controls) if (c.readyState === 1) c.send(text);
         return;
       }
