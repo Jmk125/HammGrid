@@ -12,6 +12,7 @@ const BAR_H = 220; // HammGrid-style take-off bar under the drawing
 const PRECISION = 0.2; // hold middle with a tool armed: cursor at 20% speed (same as HammGrid)
 const SENS = 2.5; // gaze-warp mouse: canvas px per mouse px
 const LAYOUT_KEY = 'hammgridvr.layout.v1';
+const LAYOUTS_KEY = 'hammgridvr.layouts.v1'; // named layouts (loadouts)
 const NAV_KEY = 'hammgridvr.nav.v1';
 const MARKS_KEY = 'hammgridvr.marks.v1';
 const NAV_DEFAULT = { off: [0, -0.4, -1.25], width: 1.5 }; // where the nav bar sits relative to your head
@@ -27,10 +28,11 @@ const DIMS = {
   flags: { cw: 1536, ch: 2048, w: 0.9 },
   screen: { cw: 3072, ch: TB + 1728, w: 1.8 },
   photo: { cw: 1536, ch: TB + 1300 + 130, w: 1.0 },
+  layouts: { cw: 1536, ch: 2048, w: 0.9 },
   nav: { cw: 3072, ch: 220, w: 1.5 },
   puck: { cw: 256, ch: 256, w: 0.09 },
 };
-const KIND_LABEL = { drawings: 'Drawings', takeoffs: 'Take-offs', documents: 'Documents', flags: 'Flags', screen: 'PC screen', photo: 'Photo' };
+const KIND_LABEL = { drawings: 'Drawings', takeoffs: 'Take-offs', documents: 'Documents', flags: 'Flags', screen: 'PC screen', photo: 'Photo', layouts: 'Layouts' };
 
 // ---------- three.js basics ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -122,6 +124,8 @@ const app = {
   lens: false, // hold M: magnifier lens on the drawing
   gaze: { win: null, dwell: 0, hit: null },
   loadedFromSave: false,
+  barNav: null,
+  minStack: [],
   status: 'Ready.',
 };
 window.__room = app; // handy for debugging in the console
@@ -335,6 +339,7 @@ function drawTitle(w, g, title) {
   let x = w.cw - 20;
   const items = [
     ['x', 90, () => closeWin(w), false],
+    ['Min', 130, () => minimizeWin(w), false],
     ['Follow', 190, () => toggleFollow(w), w.follow],
     ['+', 90, () => resizeWin(w, 1.12), false],
     ['-', 90, () => resizeWin(w, 1 / 1.12), false],
@@ -348,6 +353,15 @@ function drawTitle(w, g, title) {
 }
 
 function drawWin(w) {
+  drawWinInner(w);
+  const bn = app.barNav;
+  if (bn && bn.win === w) { // the key-picked button gets a bright outline
+    const r = w.regions.find((x) => x.key === bn.key);
+    if (r) { const g = w.canvas.getContext('2d'); g.strokeStyle = '#ffd166'; g.lineWidth = 10; rrect(g, r.x - 5, r.y - 5, r.w + 10, r.h + 10, 22); g.stroke(); }
+  }
+}
+
+function drawWinInner(w) {
   const g = w.canvas.getContext('2d');
   w.regions = [];
   g.clearRect(0, 0, w.cw, w.ch);
@@ -358,6 +372,7 @@ function drawWin(w) {
   g.fillRect(0, 0, w.cw, w.ch);
   if (w.kind === 'drawings') return w.mode === 'sheet' ? drawSheet(w, g) : drawSheetList(w, g);
   if (w.kind === 'screen') return drawScreen(w, g);
+  if (w.kind === 'layouts') return drawLayouts(w, g);
   if (w.kind === 'photo') return drawPhoto(w, g);
   if (w.kind === 'takeoffs') return drawTakeoffs(w, g);
   if (w.kind === 'flags' && dataState.mode === 'real') return drawFlags(w, g);
@@ -525,8 +540,8 @@ function drawBar(w, g, d) {
     if (tk.subInto) { txt(g, 'SUBTRACTING from the selected area', x, r2 + 56, 32, '#ffb74d', true); x += 560; }
     else if (tk.contInto) { txt(g, 'CONTINUING the selected shape', x, r2 + 56, 32, '#ffb74d', true); x += 520; }
     if (armed.type === 'area') {
-      put(r2, 'Point-to-point', 300, () => { tk.mode = 'points'; tk.draft = []; markAll(); markOverlays(); }, { active: tk.mode === 'points' });
-      put(r2, 'Box', 150, () => { tk.mode = 'box'; tk.draft = []; tk.arc = null; markAll(); markOverlays(); }, { active: tk.mode === 'box' });
+      put(r2, 'Point-to-point (P)', 370, () => { tk.mode = 'points'; tk.draft = []; markAll(); markOverlays(); }, { active: tk.mode === 'points' });
+      put(r2, 'Box (B)', 200, () => { tk.mode = 'box'; tk.draft = []; tk.arc = null; markAll(); markOverlays(); }, { active: tk.mode === 'box' });
       put(r2, tk.omit ? 'Omit: on' : 'Omit', tk.omit ? 200 : 140, openOmit, { active: !!tk.omit });
     }
     if (armed.type === 'count') {
@@ -1135,8 +1150,8 @@ function drawNav(w, g) {
     ['Documents', () => setSelKind('documents'), sel && sel.kind === 'documents'],
     ['Flags', () => setSelKind('flags'), sel && sel.kind === 'flags'],
     ['PC screen', () => openScreenWin(), sel && sel.kind === 'screen'],
-    ['Follow', () => sel && toggleFollow(sel), sel && sel.follow],
-    ['Close', () => sel && closeWin(sel)],
+    [app.wins.some((x) => x.min) ? `Restore (${app.wins.filter((x) => x.min).length})` : 'Restore', restoreLast],
+    ['Layouts', openLayoutsWin, sel && sel.kind === 'layouts'],
     ['Desk', () => preset('desk')],
     ['Wall', () => preset('wall')],
     ['Save', saveLayout],
@@ -1207,6 +1222,7 @@ function closeWin(w) {
   if (app.grab && app.grab.win === w) app.grab = null;
   if (app.cursor.win === w) app.cursor.win = null;
   if (app.textFocus && app.textFocus.win === w) app.textFocus = null;
+  if (app.barNav && app.barNav.win === w) app.barNav = null;
   w.dispose();
   markAll();
 }
@@ -3684,15 +3700,15 @@ function drawFlagForm(w, g) {
 }
 
 // ---------- presets and saved layouts ----------
-function clearWins() {
-  for (const w of app.wins.slice()) if (w !== app.nav && w !== app.puck) { app.wins.splice(app.wins.indexOf(w), 1); w.dispose(); }
+function clearWins(keepLayouts) {
+  for (const w of app.wins.slice()) if (w !== app.nav && w !== app.puck && !(keepLayouts && w.kind === 'layouts')) { app.wins.splice(app.wins.indexOf(w), 1); w.dispose(); }
   app.selected = null;
   app.cursor.win = null;
   app.grab = null;
 }
 
 function pickFirstActive() {
-  const w = app.wins.find((x) => x.kind === 'drawings' && x.mode === 'sheet');
+  const w = app.wins.find((x) => x.kind === 'drawings' && x.mode === 'sheet' && !x.min);
   app.activeSheetWinId = w ? w.id : null;
 }
 
@@ -3716,17 +3732,48 @@ function preset(name) {
   setStatus(`Loaded the ${name} layout around you.`);
 }
 
+function serializeWins() {
+  return app.wins
+    .filter((w) => w !== app.nav && w !== app.puck && w.kind !== 'photo' && w.kind !== 'layouts')
+    .map((w) => {
+      const sh = SHEETS[w.sheetIdx];
+      return {
+        kind: w.kind, mode: w.mode, sheetIdx: w.sheetIdx, sheetId: sh ? sh.id : null, sheetNumber: sh ? sh.number : null,
+        width: w.width, follow: w.follow, floating: w.floating, label: w.label, box: w.box, min: !!w.min,
+        pos: w.group.position.toArray(), quat: w.group.quaternion.toArray(),
+        off: w.followOffset.toArray(), fq: w.followQuat.toArray(),
+      };
+    });
+}
+
+function sheetIndexFor(d) {
+  if (d.sheetId != null) { const i = SHEETS.findIndex((x) => x.id === d.sheetId); if (i >= 0) return i; }
+  if (d.sheetNumber) { const i = SHEETS.findIndex((x) => x.number === d.sheetNumber); if (i >= 0) return i; }
+  return d.sheetIdx || 0;
+}
+
+function buildWins(data) {
+  for (const d of data) {
+    if (!DIMS[d.kind] || d.kind === 'nav' || d.kind === 'puck' || d.kind === 'layouts' || d.kind === 'photo') continue;
+    const w = addWin(d.kind, { width: d.width });
+    w.mode = d.mode;
+    w.sheetIdx = sheetIndexFor(d);
+    if (d.floating && d.box) { w.floating = true; w.label = d.label || 'detail'; w.box = d.box; w.gotoBox = d.box; }
+    w.follow = !!d.follow;
+    w.group.position.fromArray(d.pos);
+    w.group.quaternion.fromArray(d.quat);
+    w.followOffset.fromArray(d.off);
+    w.followQuat.fromArray(d.fq);
+    if (d.min) minimizeWin(w, true);
+  }
+  pickFirstActive();
+}
+
 function saveLayout() {
-  const data = app.wins
-    .filter((w) => w !== app.nav && w !== app.puck && w.kind !== 'photo')
-    .map((w) => ({
-      kind: w.kind, mode: w.mode, sheetIdx: w.sheetIdx, width: w.width, follow: w.follow, floating: w.floating, label: w.label, box: w.box,
-      pos: w.group.position.toArray(), quat: w.group.quaternion.toArray(),
-      off: w.followOffset.toArray(), fq: w.followQuat.toArray(),
-    }));
+  const data = serializeWins();
   try {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(data));
-    setStatus(`Saved ${data.length} windows.`);
+    setStatus(`Saved ${data.length} windows (they come back next time you open the room).`);
   } catch (e) {
     setStatus('Could not save (storage blocked).');
   }
@@ -3736,19 +3783,216 @@ function loadLayout() {
   let data;
   try { data = JSON.parse(localStorage.getItem(LAYOUT_KEY)); } catch (e) { data = null; }
   if (!Array.isArray(data) || !data.length) return false;
-  for (const d of data) {
-    if (!DIMS[d.kind] || d.kind === 'nav' || d.kind === 'puck') continue;
-    const w = addWin(d.kind, { width: d.width });
-    w.mode = d.mode;
-    w.sheetIdx = d.sheetIdx || 0;
-    if (d.floating && d.box) { w.floating = true; w.label = d.label || 'detail'; w.box = d.box; w.gotoBox = d.box; }
-    w.follow = !!d.follow;
-    w.group.position.fromArray(d.pos);
-    w.group.quaternion.fromArray(d.quat);
-    w.followOffset.fromArray(d.off);
-    w.followQuat.fromArray(d.fq);
+  buildWins(data);
+  return true;
+}
+
+// ---------- named layouts ("loadouts") ----------
+function readLayouts() {
+  try { const o = JSON.parse(localStorage.getItem(LAYOUTS_KEY)); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+}
+
+function writeLayouts(o) {
+  try { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(o)); return true; } catch (e) { setStatus('Could not save (storage blocked).'); return false; }
+}
+
+function saveNamedLayout(w) {
+  const name = String(w.layoutName || '').trim().slice(0, 40);
+  if (!name) { setStatus('Type a name for the layout first (click the box, then type on the PC keyboard).'); return; }
+  const all = readLayouts();
+  const data = serializeWins();
+  const again = !!all[name];
+  all[name] = { saved: Date.now(), wins: data };
+  if (writeLayouts(all)) { setStatus(`${again ? 'Updated' : 'Saved'} layout "${name}" (${data.length} windows).`); w.layoutName = ''; w.dirty = true; }
+}
+
+function loadNamedLayout(name) {
+  const all = readLayouts();
+  const l = all[name];
+  if (!l || !Array.isArray(l.wins)) { setStatus('That layout is gone.'); return; }
+  clearWins(true);
+  app.minStack = [];
+  app.barNav = null;
+  buildWins(l.wins);
+  markAll();
+  setStatus(`Loaded layout "${name}" (${l.wins.length} windows).`);
+}
+
+function deleteNamedLayout(name) {
+  const all = readLayouts();
+  delete all[name];
+  if (writeLayouts(all)) setStatus(`Deleted layout "${name}".`);
+}
+
+function openLayoutsWin() {
+  const ex = app.wins.find((x) => x.kind === 'layouts');
+  if (ex) { if (ex.min) restoreWin(ex); select(ex); return ex; }
+  return newWin('layouts');
+}
+
+function drawLayouts(w, g) {
+  drawTitle(w, g, 'Layouts');
+  const all = readLayouts();
+  const names = Object.keys(all).sort((a, b) => a.localeCompare(b));
+  let y = TB + 24;
+  txt(g, 'Save the windows you have open as a named layout', 30, y + 40, 34, '#c9ced8');
+  field(w, g, 'layoutName', 24, y + 64, w.cw - 48 - 330, 92, 'Name, e.g. Finishes', 42);
+  btn(w, g, w.cw - 24 - 310, y + 64, 310, 92, 'Save', () => saveNamedLayout(w), { size: 42, active: true });
+  y += 190;
+  const mins = app.wins.filter((x) => x.min);
+  txt(g, mins.length ? `Hidden windows (${mins.length})` : 'No hidden windows. The Min button on a window hides it.', 30, y + 40, 34, '#c9ced8');
+  if (mins.length > 1) btn(w, g, w.cw - 24 - 360, y, 360, 66, 'Restore all', () => { for (const m of mins.slice()) restoreWin(m, true); setStatus('Restored all windows.'); }, { size: 32 });
+  y += 64;
+  for (const m of mins.slice(0, 4)) {
+    txt(g, describe(m), 40, y + 62, 38, '#fff');
+    btn(w, g, w.cw - 24 - 300, y + 8, 300, 80, 'Restore', () => restoreWin(m), { size: 38, active: true });
+    y += 96;
   }
-  pickFirstActive();
+  y = Math.max(y + 24, TB + 190 + 64 + 4 * 96 + 24);
+  g.fillStyle = '#2f3644';
+  g.fillRect(24, y - 12, w.cw - 48, 4);
+  txt(g, names.length ? 'Saved layouts' : 'No saved layouts yet. Arrange your windows, type a name above, click Save.', 30, y + 44, 36, '#c9ced8');
+  const rowH = 118;
+  const room = Math.floor((w.ch - (y + 70) - 20) / rowH);
+  w.scroll = Math.max(0, Math.min(w.scroll || 0, Math.max(0, (names.length - room) * 2)));
+  const first = Math.round(w.scroll / 2);
+  names.slice(first, first + room).forEach((name, i) => {
+    const ry = y + 70 + i * rowH;
+    const n = (all[name].wins || []).length;
+    g.fillStyle = '#20252f';
+    rrect(g, 24, ry, w.cw - 48, rowH - 10, 16);
+    g.fill();
+    txt(g, name.slice(0, 22), 46, ry + 52, 40, '#fff', true);
+    txt(g, `${n} window${n === 1 ? '' : 's'}`, 46, ry + 92, 28, '#9fd0ff');
+    btn(w, g, w.cw - 48 - 270 - 250 - 12, ry + 10, 250, rowH - 30, 'Load', () => loadNamedLayout(name), { size: 38, active: true });
+    const sure = w.delSure === name;
+    btn(w, g, w.cw - 48 - 270, ry + 10, 270, rowH - 30, sure ? 'Really?' : 'Delete', () => { if (sure) { w.delSure = null; deleteNamedLayout(name); } else { w.delSure = name; } w.dirty = true; }, { size: 36, active: sure, color: sure ? '#fff' : '#ff9a9a' });
+  });
+  if (names.length > room) txt(g, `Scroll for more (${names.length} layouts)`, w.cw / 2, w.ch - 24, 28, '#7d8596', false, 'center');
+}
+
+// ---------- hide (minimize) and restore windows ----------
+function minimizeWin(w, quiet) {
+  if (!w || w === app.nav || w === app.puck || w.min) return;
+  w.min = true;
+  w.group.visible = false;
+  if (!quiet) (app.minStack = app.minStack || []).push(w);
+  if (app.selected === w) app.selected = null;
+  if (app.grab && app.grab.win === w) app.grab = null;
+  if (app.cursor.win === w) app.cursor.win = null;
+  if (app.textFocus && app.textFocus.win === w) app.textFocus = null;
+  if (app.barNav && app.barNav.win === w) app.barNav = null;
+  if (w.id === app.activeSheetWinId) pickFirstActive();
+  if (!quiet) setStatus(`Hid ${describe(w)}. Restore on the nav bar brings it back where it was.`);
+  markAll();
+}
+
+function restoreWin(w, quiet) {
+  if (!w || !w.min) return;
+  w.min = false;
+  w.group.visible = true;
+  w.dirty = true;
+  app.minStack = (app.minStack || []).filter((x) => x !== w);
+  if (w.kind === 'drawings' && w.mode === 'sheet' && !app.wins.some((x) => x.id === app.activeSheetWinId && !x.min)) app.activeSheetWinId = w.id;
+  if (!quiet) { select(w); setStatus(`Brought back ${describe(w)}.`); }
+  markAll();
+}
+
+function restoreLast() {
+  const st = (app.minStack || []).filter((x) => x.min && app.wins.includes(x));
+  const w = st.length ? st[st.length - 1] : app.wins.find((x) => x.min);
+  if (!w) { setStatus('No hidden windows.'); return; }
+  restoreWin(w);
+}
+
+// ---------- Space: pick bottom-bar buttons with the arrow keys ----------
+function barItems(w) {
+  return w.regions.filter((r) => r.fn && !r.pane && !r.grab && !r.key.startsWith('pcvid') && !(w.kind === 'screen' && r.key === 'pcvid'));
+}
+
+function barRows(items) {
+  const rows = [];
+  for (const r of items.slice().sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const row = rows.find((q) => Math.abs(q.y - r.y) < 24);
+    if (row) row.items.push(r); else rows.push({ y: r.y, items: [r] });
+  }
+  for (const row of rows) row.items.sort((a, b) => a.x - b.x);
+  return rows;
+}
+
+function barTargetWin() {
+  const a = activeWin();
+  if (a && !a.min) return a;
+  const sel = app.selected;
+  if (sel && !sel.min && sel.kind !== 'nav') return sel;
+  return app.navHidden ? null : app.nav;
+}
+
+function barSet(w, r) {
+  const old = app.barNav ? app.barNav.win : null;
+  app.barNav = { win: w, key: r.key, cx: r.x + r.w / 2, cy: r.y + r.h / 2 };
+  if (old && old !== w) old.dirty = true;
+  w.dirty = true;
+}
+
+function barStart() {
+  const w = barTargetWin();
+  if (!w) { setStatus('Nothing to pick buttons on.'); return; }
+  const rows = barRows(barItems(w));
+  if (!rows.length) { setStatus('No buttons on that window.'); return; }
+  const row = w.kind === 'drawings' ? rows.find((q) => q.y >= BAR_Y - 4) || rows[rows.length - 1] : rows[0];
+  barSet(w, row.items[0]);
+  setStatus('Pick a button: arrow keys move, Enter presses, Space or Esc leaves.');
+}
+
+function barStop() {
+  if (!app.barNav) return;
+  const w = app.barNav.win;
+  app.barNav = null;
+  if (w) w.dirty = true;
+}
+
+// Returns true when the key was used.
+function barKey(e) {
+  const bn = app.barNav;
+  if (!bn) return false;
+  const w = bn.win;
+  if (!app.wins.includes(w) || w.min) { app.barNav = null; return false; }
+  if (e.ctrlKey || e.altKey || e.metaKey) return false;
+  if (e.key === ' ' || e.key === 'Escape') { barStop(); setStatus('Left button picking.'); return true; }
+  const nav = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
+  if (!nav.includes(e.key) && e.key !== 'Enter') return false;
+  const rows = barRows(barItems(w));
+  if (!rows.length) { barStop(); return true; }
+  let ri = rows.findIndex((q) => q.items.some((r) => r.key === bn.key));
+  let ci = ri >= 0 ? rows[ri].items.findIndex((r) => r.key === bn.key) : -1;
+  if (ri < 0) { // the button changed under us: nearest one to where it was
+    let best = Infinity;
+    rows.forEach((q, i) => q.items.forEach((r, j) => { const d = Math.hypot(r.x + r.w / 2 - bn.cx, r.y + r.h / 2 - bn.cy); if (d < best) { best = d; ri = i; ci = j; } }));
+  }
+  if (e.key === 'Enter') {
+    const r = rows[ri].items[ci];
+    select(w);
+    if (r.fn) r.fn(0.5, 0.5);
+    return true;
+  }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const items = rows[ri].items;
+    const nx = (ci + (e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length;
+    barSet(w, items[nx]);
+    return true;
+  }
+  const dir = e.key === 'ArrowDown' ? 1 : -1;
+  const cx = rows[ri].items[ci].x + rows[ri].items[ci].w / 2;
+  const nr = ri + dir;
+  const pickIn = (q) => q.items.reduce((b, r) => (Math.abs(r.x + r.w / 2 - cx) < Math.abs(b.x + b.w / 2 - cx) ? r : b), q.items[0]);
+  if (nr >= 0 && nr < rows.length) { barSet(w, pickIn(rows[nr])); return true; }
+  // past the last row of a drawings window: onto the nav bar, and back
+  const other = dir > 0 && w !== app.nav && !app.navHidden ? app.nav : dir < 0 && w === app.nav ? (activeWin() || app.selected) : null;
+  if (other && !other.min && other.kind !== 'puck') {
+    const orows = barRows(barItems(other));
+    if (orows.length) { barSet(other, pickIn(dir > 0 ? orows[0] : orows[orows.length - 1])); return true; }
+  }
   return true;
 }
 
@@ -3842,6 +4086,7 @@ function onMouseDelta(dx, dy) {
 function click(src, ctrl, button = 0) {
   const c = app.cursor;
   if (!c.win) return;
+  if (app.barNav) barStop();
   select(c.win);
   const r = regionAt(c.win, c.u, c.v);
   if (app.textFocus && !(r && r.field)) { app.textFocus.win.dirty = true; app.textFocus = null; }
@@ -4029,7 +4274,7 @@ function wheelAction(deltaY, shift = app.mods.shift) {
     else app.grab.dist = THREE.MathUtils.clamp(app.grab.dist * (k > 0 ? 1.06 : 0.94), 0.4, 10);
   }
   else if (w && r && r.pane && !app.mods.alt) zoomAt(w, k > 0 ? 1 / 1.15 : 1.15); // over the drawing: zoom the drawing
-  else if (w && w.kind === 'takeoffs' && !app.mods.alt) { w.scroll += k > 0 ? 2 : -2; w.dirty = true; }
+  else if (w && (w.kind === 'takeoffs' || w.kind === 'layouts') && !app.mods.alt) { w.scroll += k > 0 ? 2 : -2; w.dirty = true; }
   else if (w && w !== app.nav && w !== app.puck) resizeWin(w, k > 0 ? 0.95 : 1.05); // title bar, frame or Alt: resize the window
 }
 window.addEventListener('wheel', (e) => wheelAction(e.deltaY, e.shiftKey), { passive: true });
@@ -4050,6 +4295,8 @@ function typeKey(e) {
 window.addEventListener('keydown', (e) => {
   app.mods = { shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey };
   if (typeKey(e)) { e.preventDefault(); return; }
+  if (barKey(e)) { e.preventDefault(); return; }
+  if (e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); barStart(); return; }
   if (takeoffKey(e)) { e.preventDefault(); return; }
   keys.add(e.key);
   if (e.key === 'h' || e.key === 'H') setNavHidden(!app.navHidden);
@@ -4061,7 +4308,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { if (app.grab) endGrab(); }
   else if (e.key === 'Tab') {
     e.preventDefault();
-    const list = app.wins.filter((w) => w !== app.nav && w !== app.puck);
+    const list = app.wins.filter((w) => w !== app.nav && w !== app.puck && !w.min);
     if (list.length) select(list[(list.indexOf(app.selected) + 1) % list.length]);
   }
 });
@@ -4455,7 +4702,7 @@ renderer.xr.addEventListener('sessionstart', () => {
 });
 
 app.fn = {
-    openScreenWin, pcRemoteMap, pcPair, pcRemoteSet, openDocument, closeDocView, docPage, setMarkupDoc, loadDocs, openLinkedDoc, startPin, savePin, peekPin, unpin, confirmPin, armMarkup, stopMarkup, markupClick, openLink, linkReturn, saveLink, deleteLink, hitLink, reloadLinks, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
+    openScreenWin, minimizeWin, restoreWin, restoreLast, openLayoutsWin, saveNamedLayout, loadNamedLayout, barStart, barKey, serializeWins, pcRemoteMap, pcPair, pcRemoteSet, openDocument, closeDocView, docPage, setMarkupDoc, loadDocs, openLinkedDoc, startPin, savePin, peekPin, unpin, confirmPin, armMarkup, stopMarkup, markupClick, openLink, linkReturn, saveLink, deleteLink, hitLink, reloadLinks, startMarkupDrag, applyMarkupDrag, finishMarkupDrag, patchMarkupStyle, setMarkupText, multiAct, mkHandles, hitMarkup, openPhotoViewer, deleteMarkup, setMarkupVisibility, reloadMarkups, armAssembly, stopAssembly, placeAssembly, openAsmForm, saveAsm, deleteAsm, openAsmTemplates, openTplForm, saveTpl, deleteTpl, pickAsmTemplate, openFolderForm, saveFolder, deleteFolder, folderOrder, cycleFolder, loadItems, boxClick, setBoxTool, popOut, createFlag, loadFlags, gotoFlag, openFlagForm, saveFlag, deleteFlag, findFlagsWin, submitItem, openForm, selectAt, startContinue, startSubtract, deleteSel, undoLast, redoLast, parseLen, spacedPoints, fmtItemQty, takeoffKey, armItem, paneClick, finishDraft, startArc, undoStep, setSheetScale, winSD, zoomAt, startPan, endPan, updatePan, uvToPane, paneToSheet, loadItems }; // for debugging in the console
 setImageLoadedHandler(markAll);
 loadHammGrid();
 
@@ -4500,6 +4747,7 @@ renderer.setAnimationLoop((time) => {
       const m = app.cursor.win === w ? (app.cursor.paneMode ? 'pane' : 'window') : null;
       if (w.ctrlMode !== m) { w.ctrlMode = m; w.dirty = true; }
     }
+    if (w.min) continue;
     updatePane(w, time);
     if (w.kind === 'screen' || w.vid) updateScreenWin(w);
     if (w.dirty) { w.dirty = false; drawWin(w); w.tex.needsUpdate = true; }

@@ -219,3 +219,12 @@ Needs the NEW pc-control.bat (close the old window and double-click it again). I
 - [ ] Stopping: the same button, Ctrl+Alt+P, or the emergency stop Ctrl+Alt+K (all return the PC's mouse and keyboard at once). It also stops by itself 3 seconds after the headset disappears, and if pc-control closes everything returns. Ctrl+Alt+Del always works.
 - [ ] While remote control is on the pad page is not needed for the mouse and keyboard (the helper does it); the pad page says so.
 - [ ] If the mouse does not move the room cursor at all in remote mode, press Ctrl+Alt+K and tell me: the raw mouse input may not be arriving (a fallback exists but is untested).
+
+## 26. P / B, button picking with Space, hide windows, named layouts
+
+- [ ] P and B (while an AREA take-off is playing): P = point-to-point, B = box. The bar buttons now say `Point-to-point (P)` and `Box (B)`. (Lines and counts only have point-to-point.)
+- [ ] Space (not typing in a box): a yellow outline appears on a bottom-bar button of the active drawing. Arrow keys move it (Left/Right along the row, Up/Down between rows; Down past the last row goes to the nav bar, Up comes back). Enter presses the button, Space or Esc leaves. Clicking with the mouse also leaves.
+- [ ] `Min` in a window's title bar hides it. `Restore` on the nav bar brings back the last hidden one (the count shows in brackets), in the exact spot it was.
+- [ ] New `Layouts` window (nav bar): type a name, click Save to keep your current windows as a named layout. Load swaps your windows for that layout (hidden windows come back hidden), Delete asks twice. Also lists hidden windows with Restore / Restore all.
+- [ ] The nav bar `Save` still keeps the start-up layout (what opens next time). Layouts remember window kind, position, size, which sheet, popped-out boxes and hidden state. They do not remember zoom/pan or an open document.
+- [ ] The nav bar no longer has Follow and Close (both are in each window's title bar).
