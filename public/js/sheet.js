@@ -3960,6 +3960,128 @@ function paneImageBlob(contentEl) {
   });
 }
 
+// Pops a floating pane out into its own OS-level window so it can be dragged
+// to another monitor. A web page can't let an element leave its browser
+// window, so this is the only way. Prefers Chrome/Edge's Document
+// Picture-in-Picture window (no address bar or tabs, always on top) and falls
+// back to a small popup window elsewhere. While it's out, the pane is hidden
+// in the main window; closing the pop-out brings it back.
+const poppedOutPanes = new WeakSet();
+async function popOutFreezePane(paneEl, contentEl, label) {
+  if (poppedOutPanes.has(paneEl)) return;
+  const w = Math.max(320, Math.min(1000, Math.round(paneEl.offsetWidth * 1.5)));
+  const h = Math.max(260, Math.min(800, Math.round(paneEl.offsetHeight * 1.5)));
+  // Both window-opening calls must happen straight from the click, before any await.
+  let win = null;
+  let isPip = false;
+  if (window.documentPictureInPicture) {
+    try {
+      win = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
+      isPip = true;
+    } catch (e) { win = null; }
+  }
+  if (!win) {
+    win = window.open('', '_blank', `popup=yes,width=${w},height=${h},resizable=yes`);
+    if (!win) {
+      showToast('Pop-out was blocked - allow pop-ups for this site and try again.', 'error');
+      return;
+    }
+  }
+  let url;
+  try {
+    url = URL.createObjectURL(await paneImageBlob(contentEl));
+  } catch (err) {
+    win.close();
+    showToast(`Could not pop out: ${err.message}`, 'error');
+    return;
+  }
+
+  const doc = win.document;
+  if (!isPip) doc.open(), doc.write('<!DOCTYPE html><html><head></head><body></body></html>'), doc.close();
+  doc.title = label || 'HammGrid pane';
+  const style = doc.createElement('style');
+  style.textContent = `
+    html, body { margin: 0; height: 100%; background: #0f1720; color: #fff; font-family: system-ui, sans-serif; overflow: hidden; }
+    .bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #1b232c; font-size: 14px; height: 20px; }
+    .bar .t { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar button { background: rgba(255,255,255,0.12); color: #fff; border: none; border-radius: 6px; padding: 3px 10px; font-size: 13px; cursor: pointer; }
+    .bar button:hover { background: rgba(255,255,255,0.25); }
+    .vp { position: absolute; top: 32px; left: 0; right: 0; bottom: 0; overflow: hidden; cursor: grab; touch-action: none; background: #fff; }
+    .vp.drag { cursor: grabbing; }
+    .vp img { width: 100%; height: 100%; object-fit: contain; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; }
+    .hint { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: #667; pointer-events: none; }`;
+  doc.head.appendChild(style);
+  doc.body.innerHTML = `<div class="bar"><span class="t"></span><button type="button">Bring back</button></div>
+    <div class="vp"><img alt=""><span class="hint">Scroll to zoom · drag to pan · double-click to reset</span></div>`;
+  doc.querySelector('.t').textContent = label || 'Pane';
+  const img = doc.querySelector('img');
+  const vp = doc.querySelector('.vp');
+  img.src = url;
+
+  let zoom = 1, panX = 0, panY = 0;
+  const apply = () => {
+    const r = vp.getBoundingClientRect();
+    panX = Math.min(0, Math.max(r.width * (1 - zoom), panX));
+    panY = Math.min(0, Math.max(r.height * (1 - zoom), panY));
+    img.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  };
+  vp.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = vp.getBoundingClientRect();
+    const vx = e.clientX - r.left, vy = e.clientY - r.top;
+    const nz = Math.min(30, Math.max(1, zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+    if (nz === zoom) return;
+    const lx = (vx - panX) / zoom, ly = (vy - panY) / zoom;
+    zoom = nz; panX = vx - lx * zoom; panY = vy - ly * zoom;
+    apply();
+  }, { passive: false });
+  let drag = null;
+  // Stop the browser's own image behaviour (drag-the-image, right-click image
+  // menu) from hijacking a left-drag that should pan.
+  vp.addEventListener('contextmenu', (e) => e.preventDefault());
+  vp.addEventListener('dragstart', (e) => e.preventDefault());
+  vp.addEventListener('mousedown', (e) => e.preventDefault());
+  img.draggable = false;
+  vp.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (e.button !== 0 || zoom <= 1) return;
+    drag = { x: e.clientX, y: e.clientY, px: panX, py: panY };
+    vp.setPointerCapture(e.pointerId);
+    vp.classList.add('drag');
+  });
+  vp.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    panX = drag.px + e.clientX - drag.x;
+    panY = drag.py + e.clientY - drag.y;
+    apply();
+  });
+  const endDrag = () => { drag = null; vp.classList.remove('drag'); };
+  vp.addEventListener('pointerup', endDrag);
+  vp.addEventListener('pointercancel', endDrag);
+  vp.addEventListener('dblclick', () => { zoom = 1; panX = 0; panY = 0; apply(); });
+  win.addEventListener('resize', apply);
+  doc.querySelector('button').addEventListener('click', () => win.close());
+
+  paneEl.style.display = 'none';
+  poppedOutPanes.add(paneEl);
+  const finish = () => {
+    clearInterval(timer);
+    window.removeEventListener('pagehide', closePop);
+    poppedOutPanes.delete(paneEl);
+    paneEl.style.display = '';
+    URL.revokeObjectURL(url);
+  };
+  const closePop = () => { try { win.close(); } catch (e) { /* ignore */ } };
+  // Poll rather than rely on pagehide: it's the one signal that works the same
+  // for PiP and popup windows, and also notices the pane being removed/closed
+  // in the main window or the sheet being switched away from.
+  const timer = setInterval(() => {
+    if (win.closed) return finish();
+    if (!paneEl.isConnected) { closePop(); finish(); }
+  }, 400);
+  window.addEventListener('pagehide', closePop);
+}
+
 const FREEZE_PANE_MIN_WIDTH = 80;
 const FREEZE_PANE_MIN_HEIGHT = 50;
 const FREEZE_PANE_RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
@@ -3993,6 +4115,7 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
       <span class="freeze-pane-drag-handle" title="Drag to move">&#9776;</span>
       <input type="text" class="freeze-pane-label" placeholder="Label...">
       <div class="freeze-pane-header-actions">
+        <button type="button" class="icon-btn freeze-pane-popout" title="Pop out into its own window (drag it to another monitor)">&#10064;</button>
         <button type="button" class="icon-btn freeze-pane-collapse" title="Collapse">&#9650;</button>
         <button type="button" class="icon-btn freeze-pane-pin" data-pin-state="off">
           <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
@@ -4200,6 +4323,10 @@ function buildFreezePaneEl({ id, contentEl, left, top, pinState, label, collapse
     const next = !el.classList.contains('freeze-pane-collapsed');
     setCollapsed(next);
     if (isPinned()) updatePersistedFreezePane(id, { collapsed: next });
+  });
+
+  el.querySelector('.freeze-pane-popout').addEventListener('click', () => {
+    popOutFreezePane(el, contentEl, labelInput.value);
   });
 
   el.querySelector('.freeze-pane-close').addEventListener('click', () => {
