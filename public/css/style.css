@@ -858,13 +858,26 @@ kbd { background: var(--bg); border: 1px solid var(--border); border-bottom-widt
   pointer-events: none;
   background: var(--navy);
   color: #fff;
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  box-shadow: 0 6px 18px rgba(0,0,0,0.3);
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.35;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.35);
   white-space: nowrap;
+  min-width: 220px;
 }
+#takeoff-tooltip .tt-title {
+  font-size: 15px; font-weight: 700; padding-bottom: 6px; margin-bottom: 2px;
+  border-bottom: 1px solid rgba(255,255,255,0.25);
+  display: flex; align-items: center; gap: 8px;
+}
+#takeoff-tooltip .tt-swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(255,255,255,0.6); flex: none; }
+#takeoff-tooltip .tt-section { padding: 6px 0 2px; }
+#takeoff-tooltip .tt-section + .tt-section { border-top: 1px solid rgba(255,255,255,0.12); margin-top: 4px; }
+#takeoff-tooltip .tt-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #9fb3d1; }
+#takeoff-tooltip .tt-note { text-transform: none; letter-spacing: normal; font-weight: 400; opacity: 0.8; }
+#takeoff-tooltip .tt-qty { font-size: 17px; font-weight: 700; }
+#takeoff-tooltip .tt-perim { font-size: 13px; color: #d5e0f0; }
 
 /* ---------- "From Template" picker (sheet.js) ---------- */
 .takeoff-template-picker-list { max-height: 320px; overflow-y: auto; margin: 10px 0; }

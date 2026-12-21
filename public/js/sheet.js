@@ -5963,14 +5963,23 @@ function takeoffItemLikeFromInstance(inst) {
 // up) and across the whole project.
 function takeoffItemTotals(itemId) {
   let sheet = 0;
+  let sheetPerimeter = 0;
   let pieces = 0;
   for (const i of sheetTakeoffInstances) {
     if (i.item_id !== itemId) continue;
     sheet += i.quantity;
+    if (Number.isFinite(i.perimeter)) sheetPerimeter += i.perimeter;
     pieces++;
   }
   const item = takeoffItems.find((i) => i.id === itemId);
-  return { sheet, pieces, project: item ? item.total_quantity : null, item };
+  return {
+    sheet,
+    sheetPerimeter,
+    pieces,
+    project: item ? item.total_quantity : null,
+    projectPerimeter: item && Number.isFinite(item.total_perimeter) ? item.total_perimeter : null,
+    item,
+  };
 }
 
 // Right side of the bottom bar: "Sheet 120 SF | Project 840 SF" for the
@@ -5993,17 +6002,24 @@ function updateTakeoffTotalsReadout() {
 function showTakeoffTooltip(inst, e) {
   const tooltip = ensureTakeoffTooltip();
   const itemLike = takeoffItemLikeFromInstance(inst);
-  const perimeterLine =
-    inst.item_type === 'area' && Number.isFinite(inst.perimeter) ? `<br>Perimeter: ${inst.perimeter.toFixed(1)} ft` : '';
-  // This sheet's total for the item (only worth a line when it's spread over
-  // several pieces) and the whole project's, from the running totals.
+  const isArea = inst.item_type === 'area';
   const totals = takeoffItemTotals(inst.item_id);
-  const sheetLine =
-    totals && totals.pieces > 1
-      ? `<br>This sheet: ${escapeHtml(formatTakeoffQuantity(itemLike, totals.sheet))} (${totals.pieces} pieces)`
-      : '';
-  const projectLine = totals && totals.project != null ? `<br>Project: ${escapeHtml(formatTakeoffQuantity(itemLike, totals.project))}` : '';
-  tooltip.innerHTML = `<b>${escapeHtml(inst.item_name)}</b><br>${escapeHtml(formatTakeoffQuantity(itemLike, inst.quantity))}${perimeterLine}${sheetLine}${projectLine}`;
+  const ft = (n) => `${n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ft`;
+  // One labelled row per scope: This piece / This sheet / Whole project.
+  // Area items also show their perimeter under the quantity.
+  const section = (label, note, qty, perim) => `
+    <div class="tt-section">
+      <div class="tt-label">${label}${note ? ` <span class="tt-note">${note}</span>` : ''}</div>
+      <div class="tt-qty">${escapeHtml(formatTakeoffQuantity(itemLike, qty))}</div>
+      ${isArea && Number.isFinite(perim) ? `<div class="tt-perim">Perimeter ${ft(perim)}</div>` : ''}
+    </div>`;
+  let html = `<div class="tt-title"><span class="tt-swatch" style="background:${escapeHtml(inst.item_color || '#888')}"></span>${escapeHtml(inst.item_name)}</div>`;
+  html += section('This piece', '', inst.quantity, inst.perimeter);
+  if (totals) {
+    html += section('This sheet', `${totals.pieces} piece${totals.pieces === 1 ? '' : 's'}`, totals.sheet, totals.sheetPerimeter);
+    if (totals.project != null) html += section('Whole project', '', totals.project, totals.projectPerimeter);
+  }
+  tooltip.innerHTML = html;
   tooltip.style.display = 'block';
   positionTakeoffTooltip(e);
 }

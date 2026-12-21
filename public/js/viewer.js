@@ -116,17 +116,25 @@ function showBookmarkMenu(e, sheet) {
   document.getElementById('takeoff-context-menu')?.remove();
   const menu = document.createElement('div');
   menu.id = 'takeoff-context-menu'; // reuses the existing context-menu styling
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.textContent = bookmarkedIds.has(sheet.sheet_id) ? '🔖 Remove bookmark' : '🔖 Bookmark';
-  btn.addEventListener('click', () => {
-    menu.remove();
-    toggleBookmark(sheet.sheet_id);
-  });
-  menu.appendChild(btn);
+  const addItem = (label, onClick) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      menu.remove();
+      onClick();
+    });
+    menu.appendChild(btn);
+  };
+  const sheetUrl = combinedMode
+    ? `/sheet.html?projectId=${sheet.project_id}&sheetId=${sheet.sheet_id}&combinedProjectIds=${combinedProjectIds}`
+    : `/sheet.html?projectId=${projectId}&sheetId=${sheet.sheet_id}`;
+  addItem(bookmarkedIds.has(sheet.sheet_id) ? '🔖 Remove bookmark' : '🔖 Bookmark', () => toggleBookmark(sheet.sheet_id));
+  addItem('↗ Open in new tab', () => window.open(sheetUrl, '_blank'));
+  addItem('🗗 Open in new window', () => window.open(sheetUrl, '_blank', 'popup=yes,width=1400,height=900'));
   document.body.appendChild(menu);
-  menu.style.left = `${Math.min(e.clientX, window.innerWidth - 180)}px`;
-  menu.style.top = `${Math.min(e.clientY, window.innerHeight - 50)}px`;
+  menu.style.left = `${Math.min(e.clientX, window.innerWidth - 200)}px`;
+  menu.style.top = `${Math.min(e.clientY, window.innerHeight - 130)}px`;
   const close = (ev) => {
     if (menu.contains(ev.target)) return;
     menu.remove();
