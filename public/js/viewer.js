@@ -277,6 +277,11 @@ function renderGrid(items) {
   const discipline = document.getElementById('discipline-filter').value;
   const revisionId = document.getElementById('revision-filter').value;
   const search = document.getElementById('search-filter').value.trim().toLowerCase();
+  // Highlight any filter that's narrowing the list, so it's obvious why
+  // sheets are missing after coming back to this page.
+  document.getElementById('search-filter').classList.toggle('filter-active', !!search);
+  document.getElementById('discipline-filter').classList.toggle('filter-active', !!discipline);
+  document.getElementById('revision-filter').classList.toggle('filter-active', !!revisionId);
   let filtered = items;
   if (discipline) filtered = filtered.filter((s) => s.discipline === discipline);
   if (revisionId) filtered = filtered.filter((s) => String(s.revision_id) === revisionId);

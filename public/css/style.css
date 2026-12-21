@@ -1186,6 +1186,14 @@ tr.doc-selected { background: var(--accent-light); }
 #takeoff-context-menu button:hover { background: var(--accent-light); }
 
 .bookmark-filter-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+/* A filter box that's currently narrowing the drawing list. */
+input.filter-active, select.filter-active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.45);
+  font-weight: 600;
+}
 .sheet-card .bookmark-badge {
   position: absolute;
   top: 4px;
