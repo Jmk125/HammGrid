@@ -148,6 +148,11 @@ let overlayLayers = { a: null, b: null, showA: true, showB: true };
 let overlayImages = { a: null, b: null };
 let overlayTransform = { a: { tx: 0, ty: 0, rotation: 0 }, b: { tx: 0, ty: 0, rotation: 0 } };
 let overlayTintedCache = {};
+let overlayTransparent = false; // "on top" mode: other sheet's white keyed out
+let overlayHiRes = {}; // layer key -> canvas: the sheet's PDF rendered at its displayed size (see updateOverlayHiRes)
+let overlayHiResToken = 0;
+let overlayOpacity = 1;
+let overlayLineColor = '0,0,0';
 let overlayAlignActive = false;
 let overlayAlignTarget = 'b';
 let overlayDrag = null;
@@ -2092,13 +2097,24 @@ async function loadOverlayImages() {
 // while dragging, so it's done once per layer here (at the preview's native
 // size) and reused every frame. Opaque: white is baked in, so the 'darken'
 // composite in computeOverlay behaves exactly as before.
-function buildLayerCanvas(key) {
+// What a layer is drawn from: normally its preview image, resampled to the
+// canonical width. When the layer has been enlarged/reduced to match another
+// sheet's scale, a PDF render at the size it's actually shown (overlayHiRes)
+// replaces it, and keeps its own pixel width instead.
+function layerSource(key) {
+  const hi = overlayHiRes[key];
+  if (hi) return { img: hi, nw: hi.width, nh: hi.height, width: hi.width };
   const img = overlayImages[key];
+  return { img, nw: img.naturalWidth, nh: img.naturalHeight, width: overlayCanonicalWidth || img.naturalWidth };
+}
+
+function buildLayerCanvas(key) {
+  const { img, nw, nh, width } = layerSource(key);
   // Pre-scaled to the canonical width once (high-quality resample), so each
   // drag frame is a plain 1:1 pixel copy with no resampling.
   const c = document.createElement('canvas');
-  c.width = overlayCanonicalWidth || img.naturalWidth;
-  c.height = Math.round((c.width * img.naturalHeight) / img.naturalWidth);
+  c.width = width;
+  c.height = Math.round((c.width * nh) / nw);
   const cx = c.getContext('2d');
   cx.fillStyle = 'white';
   cx.fillRect(0, 0, c.width, c.height);
@@ -2127,6 +2143,57 @@ function getGrayLayer(key) {
   return overlayTintedCache[cacheKey];
 }
 
+// Transparent ("on top") mode helpers. Same canonical-width pre-scaling as
+// buildLayerCanvas, cached per layer in overlayTintedCache.
+function scaledLayerCanvas(key) {
+  const { img, nw, nh, width } = layerSource(key);
+  const c = document.createElement('canvas');
+  c.width = width;
+  c.height = Math.round((c.width * nh) / nw);
+  const cx = c.getContext('2d', { willReadFrequently: true });
+  cx.fillStyle = 'white';
+  cx.fillRect(0, 0, c.width, c.height);
+  cx.imageSmoothingEnabled = true;
+  cx.imageSmoothingQuality = 'high';
+  return { c, cx, img };
+}
+
+// The layer in its own colors (e.g. the map/aerial), opaque.
+function getColorLayer(key) {
+  const cacheKey = `${key}-color`;
+  if (!overlayTintedCache[cacheKey]) {
+    const { c, cx, img } = scaledLayerCanvas(key);
+    cx.drawImage(img, 0, 0, c.width, c.height);
+    overlayTintedCache[cacheKey] = c;
+  }
+  return overlayTintedCache[cacheKey];
+}
+
+// The layer's linework only: darkness becomes opacity, white becomes fully
+// transparent, and the lines are painted in `rgb` ("r,g,b").
+function getKeyedLayer(key, rgb) {
+  const cacheKey = `${key}-keyed-${rgb}`;
+  if (!overlayTintedCache[cacheKey]) {
+    const { c, cx, img } = scaledLayerCanvas(key);
+    cx.drawImage(img, 0, 0, c.width, c.height);
+    const [r, g, b] = rgb.split(',').map(Number);
+    const data = cx.getImageData(0, 0, c.width, c.height);
+    const px = data.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const gray = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
+      // Light grays (anti-aliasing fringe, paper tint) fade out fast.
+      px[i + 3] = Math.min(255, Math.max(0, (255 - gray) * 1.4 - 10));
+      px[i] = r;
+      px[i + 1] = g;
+      px[i + 2] = b;
+    }
+    cx.putImageData(data, 0, 0);
+    // putImageData replaces pixels, so the white fill is gone: alpha holds.
+    overlayTintedCache[cacheKey] = c;
+  }
+  return overlayTintedCache[cacheKey];
+}
+
 function overlayBaseKey() {
   return overlayLayers.b === displayedVersionId ? 'b' : 'a';
 }
@@ -2139,8 +2206,9 @@ function rotateVector(x, y, degrees) {
 // Where `other` lands once both layers are moved together so that `base`
 // returns to its original position. The lineup between them is unchanged.
 function relativeTransform(other, base) {
-  const d = rotateVector(other.tx - base.tx, other.ty - base.ty, -base.rotation);
-  return { tx: d.x, ty: d.y, rotation: other.rotation - base.rotation };
+  const bs = base.scale || 1;
+  const d = rotateVector((other.tx - base.tx) / bs, (other.ty - base.ty) / bs, -base.rotation);
+  return { tx: d.x, ty: d.y, rotation: other.rotation - base.rotation, scale: (other.scale || 1) / bs };
 }
 
 // A -> red, B -> blue, shared -> black, blank -> white. Mirrors
@@ -2179,9 +2247,16 @@ function computeOverlay({ fit = false } = {}) {
     // Whole-pixel offsets keep this a straight blit (rotation is always a
     // multiple of 90 degrees); the stored tx/ty stay fractional.
     ctx.save();
-    ctx.imageSmoothingEnabled = false;
+    // A scaled layer (sheets drawn at different scales) must be resampled;
+    // the unscaled straight blit stays unsmoothed.
+    // (A hi-res layer has its own pixel width, so fold that ratio in.)
+    let layerScale = (transform.scale || 1) * (width / layerCanvas.width);
+    if (Math.abs(layerScale - 1) < 0.002) layerScale = 1;
+    ctx.imageSmoothingEnabled = layerScale !== 1;
+    ctx.imageSmoothingQuality = 'high';
     ctx.translate(Math.round(width / 2 + transform.tx), Math.round(height / 2 + transform.ty));
     ctx.rotate((transform.rotation * Math.PI) / 180);
+    if (layerScale !== 1) ctx.scale(layerScale, layerScale);
     ctx.drawImage(layerCanvas, -Math.round(layerCanvas.width / 2), -Math.round(layerCanvas.height / 2));
     ctx.restore();
   }
@@ -2205,7 +2280,19 @@ function computeOverlay({ fit = false } = {}) {
   ctx.fillStyle = 'white';
   ctx.fillRect(0, 0, width, height);
 
-  if (showA && showB) {
+  if (overlayTransparent) {
+    // "On top" mode: the base sheet (the one you started on) keeps its own
+    // colors, and the other sheet's white is keyed out so only its linework
+    // lands on top. Use for a floor plan over a map/aerial.
+    const baseShown = baseKey === 'a' ? showA : showB;
+    const otherShown = baseKey === 'a' ? showB : showA;
+    if (baseShown) drawLayer(ctx, getColorLayer(baseKey), placement[baseKey]);
+    if (otherShown) {
+      ctx.globalAlpha = overlayOpacity;
+      drawLayer(ctx, getKeyedLayer(otherKey, overlayLineColor), placement[otherKey]);
+      ctx.globalAlpha = 1;
+    }
+  } else if (showA && showB) {
     // tinted A = (255, gA, gA), tinted B = (gB, gB, 255); darken (per-channel
     // min) of B over A yields (gB, min(gA,gB), gA) - same as before, but the
     // grayscale/tint work is cached per layer.
@@ -2260,6 +2347,14 @@ function setupOverlayAlignDrag() {
     // The base layer is pinned on screen, so adjusting it moves the other
     // layer exactly opposite the drag - even if the base has a saved rotation.
     if (overlayAlignTarget === overlayBaseKey()) ({ x: dx, y: dy } = rotateVector(dx, dy, t.rotation));
+    else {
+      // The other layer is placed relative to a (normally untouched) base:
+      // undo the base's rotation/scale so it follows the pointer exactly.
+      const base = overlayTransform[overlayBaseKey()];
+      ({ x: dx, y: dy } = rotateVector(dx, dy, base.rotation));
+      dx *= base.scale || 1;
+      dy *= base.scale || 1;
+    }
     t.tx = overlayDrag.origTx + dx;
     t.ty = overlayDrag.origTy + dy;
     scheduleOverlayRecompute();
@@ -2342,8 +2437,43 @@ function wireOverlayControls() {
     document.getElementById('overlay-adjusting-group').hidden = !overlayAlignActive;
   });
 
+  const transChip = document.getElementById('overlay-transparent-chip');
+  const transOpts = document.getElementById('overlay-transparent-opts');
+  document.getElementById('overlay-transparent').addEventListener('change', (e) => {
+    overlayTransparent = e.target.checked;
+    if (overlayTransparent) {
+      // Dragging should move the sheet that's on top, not the one underneath.
+      overlayAlignTarget = overlayBaseKey() === 'a' ? 'b' : 'a';
+      targetGroup.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.target === overlayAlignTarget));
+      syncOverlayRotateGroup();
+    }
+    transChip.classList.toggle('checked', overlayTransparent);
+    transOpts.style.display = overlayTransparent ? 'inline-flex' : 'none';
+    computeOverlay();
+  });
+  document.getElementById('overlay-match-scale-btn').addEventListener('click', () => matchOverlayScale());
+  document.getElementById('overlay-scale-pct').addEventListener('change', (e) => {
+    const pct = Number(e.target.value);
+    if (!(pct > 0)) return syncOverlayScaleInput();
+    const baseKey = overlayBaseKey();
+    overlayTransform[baseKey === 'a' ? 'b' : 'a'].scale = (pct / 100) * (overlayTransform[baseKey].scale || 1);
+    computeOverlay();
+    saveOverlayAlignment();
+    updateOverlayHiRes();
+  });
+  document.getElementById('overlay-opacity').addEventListener('input', (e) => {
+    overlayOpacity = Number(e.target.value) / 100;
+    scheduleOverlayRecompute();
+  });
+  document.getElementById('overlay-line-color').addEventListener('change', (e) => {
+    overlayLineColor = e.target.value;
+    computeOverlay();
+  });
+
   document.getElementById('overlay-reset-btn').addEventListener('click', () => {
-    overlayTransform[overlayAlignTarget] = { tx: 0, ty: 0, rotation: 0 };
+    // Position and rotation only - the scale comes from the sheets' own
+    // scales (Match scale), so it isn't thrown away here.
+    overlayTransform[overlayAlignTarget] = { tx: 0, ty: 0, rotation: 0, scale: overlayTransform[overlayAlignTarget].scale || 1 };
     syncOverlayRotateGroup();
     computeOverlay();
     saveOverlayAlignment();
@@ -2395,9 +2525,14 @@ async function enterOverlay(aVersionId, bVersionId) {
   overlayCanonicalWidth = canonicalCanvas.width;
   overlayCanonicalHeight = canonicalCanvas.height;
   overlayLayers = { a: aVersionId, b: bVersionId, showA: true, showB: true };
-  overlayTransform = { a: { tx: 0, ty: 0, rotation: 0 }, b: { tx: 0, ty: 0, rotation: 0 } };
+  overlayTransform = { a: { tx: 0, ty: 0, rotation: 0, scale: 1 }, b: { tx: 0, ty: 0, rotation: 0, scale: 1 } };
   overlayAlignTarget = 'b';
   overlayAlignActive = false;
+  overlayTransparent = false;
+  overlayOpacity = 1;
+  overlayLineColor = '0,0,0';
+  overlayHiRes = {};
+  overlayHiResToken++;
   document.getElementById('markup-svg').style.display = 'none';
   // Re-show immediately if a take-off tool/edit was already armed coming
   // into overlay - unlike freeze pane (disarmed above), take-off should
@@ -2440,6 +2575,22 @@ async function enterOverlay(aVersionId, bVersionId) {
         </div>
         <button type="button" id="overlay-reset-btn">Reset</button>
       </div>
+      <div class="overlay-controls-group" id="overlay-scale-group" hidden>
+        <button type="button" id="overlay-match-scale-btn" title="Resize the overlaid sheet so both drawings are at the same real-world scale, using each sheet's set scale">Match scale</button>
+        <label class="overlay-controls-label" title="Size of the overlaid sheet relative to the one you started on">Size <input type="number" id="overlay-scale-pct" min="0.1" step="any" style="width:70px"> %</label>
+      </div>
+      <div class="overlay-controls-group">
+        <label class="chip-toggle" id="overlay-transparent-chip" title="Keep this sheet as is and lay the other sheet's linework on top, with its white made transparent"><input type="checkbox" id="overlay-transparent"><span class="dot"></span>On top</label>
+        <span id="overlay-transparent-opts" style="display:none;align-items:center;gap:6px;">
+          <input type="range" id="overlay-opacity" min="20" max="100" value="100" title="Opacity of the overlaid linework">
+          <select id="overlay-line-color" title="Color of the overlaid linework">
+            <option value="0,0,0">Black</option>
+            <option value="255,0,0">Red</option>
+            <option value="0,80,255">Blue</option>
+            <option value="255,255,255">White</option>
+          </select>
+        </span>
+      </div>
       <div class="overlay-controls-group">
         <button type="button" id="overlay-export-btn" title="Download the current overlay as an image">Export</button>
       </div>
@@ -2459,9 +2610,138 @@ async function enterOverlay(aVersionId, bVersionId) {
     syncOverlayRotateGroup();
   }
   computeOverlay({ fit: true });
-  if (saved && [saved[aVersionId], saved[bVersionId]].some((t) => t.tx || t.ty || t.rotation)) {
+  syncOverlayScaleInput();
+  if (saved && [saved[aVersionId], saved[bVersionId]].some((t) => t.tx || t.ty || t.rotation || t.scale !== 1)) {
     showToast('Applied saved alignment. Use Reset to clear it.');
   }
+  // First time these two sheets are overlaid: bring the other one to the
+  // same real-world scale as the sheet you started on.
+  if (!saved) matchOverlayScale({ auto: true });
+  else updateOverlayHiRes();
+}
+
+// Largest hi-res layer, in pixels (width x height) - keeps iPad memory sane.
+const OVERLAY_HIRES_MAX_PIXELS = 12e6;
+
+// When the overlaid sheet is shown larger or smaller than its preview image
+// (Match scale / Size %), redraw it from its PDF at the size it's displayed so
+// its linework stays crisp. A failed render (e.g. offline) leaves the preview.
+async function updateOverlayHiRes() {
+  if (!overlayActive) return;
+  const token = ++overlayHiResToken;
+  const baseKey = overlayBaseKey();
+  const otherKey = baseKey === 'a' ? 'b' : 'a';
+  const rel = (overlayTransform[otherKey].scale || 1) / (overlayTransform[baseKey].scale || 1);
+  if (Math.abs(rel - 1) < 0.002) {
+    if (overlayHiRes[otherKey]) {
+      delete overlayHiRes[otherKey];
+      overlayTintedCache = {};
+      computeOverlay();
+    }
+    return;
+  }
+  const layers = { ...overlayLayers };
+  const statusEl = document.getElementById('pdf-status');
+  statusEl.textContent = 'Sharpening overlay...';
+  let pdf;
+  try {
+    pdf = await pdfjsLib.getDocument({ url: `/api/sheet-versions/${layers[otherKey]}/pdf` }).promise;
+    const page = await pdf.getPage(1);
+    const unit = page.getViewport({ scale: 1 });
+    let width = Math.max(200, overlayCanonicalWidth * rel);
+    const pixels = width * (width * unit.height / unit.width);
+    if (pixels > OVERLAY_HIRES_MAX_PIXELS) width *= Math.sqrt(OVERLAY_HIRES_MAX_PIXELS / pixels);
+    const viewport = page.getViewport({ scale: width / unit.width });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const cx = canvas.getContext('2d');
+    cx.fillStyle = 'white';
+    cx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: cx, viewport }).promise;
+    // Superseded (another scale change, exit, or a different pair) - drop it.
+    if (token !== overlayHiResToken || !overlayActive || overlayLayers.a !== layers.a || overlayLayers.b !== layers.b) return;
+    overlayHiRes[otherKey] = canvas;
+    overlayTintedCache = {};
+    computeOverlay();
+  } catch (err) {
+    if (token === overlayHiResToken) statusEl.textContent = '';
+  } finally {
+    if (pdf) pdf.destroy();
+  }
+}
+
+// Whether the layer that isn't the base is a different sheet (so its scale can
+// differ). Two versions of the same sheet share one scale.
+function overlayOtherSheetInfo() {
+  const info = overlayExtraVersionSheets.get(overlayLayers[overlayBaseKey() === 'a' ? 'b' : 'a']);
+  if (!info || (info.sheetId === Number(sheetId) && String(info.projectId) === String(projectId))) return null;
+  return info;
+}
+
+function syncOverlayScaleInput() {
+  const group = document.getElementById('overlay-scale-group');
+  if (!group) return;
+  group.hidden = !overlayOtherSheetInfo();
+  const baseKey = overlayBaseKey();
+  const rel = (overlayTransform[baseKey === 'a' ? 'b' : 'a'].scale || 1) / (overlayTransform[baseKey].scale || 1);
+  document.getElementById('overlay-scale-pct').value = Math.round(rel * 10000) / 100;
+}
+
+const overlayPageWidthCache = new Map(); // version id -> page width in PDF points
+async function overlayPageWidthPt(versionId) {
+  if (overlayPageWidthCache.has(versionId)) return overlayPageWidthCache.get(versionId);
+  const pdf = await pdfjsLib.getDocument({ url: `/api/sheet-versions/${versionId}/pdf` }).promise;
+  try {
+    const page = await pdf.getPage(1);
+    const width = page.getViewport({ scale: 1 }).width;
+    overlayPageWidthCache.set(versionId, width);
+    return width;
+  } finally {
+    pdf.destroy();
+  }
+}
+
+// Sizes the overlaid sheet so a foot on it is the same length as a foot on the
+// base sheet, from each sheet's own set scale (ft per paper inch) and page size.
+async function matchOverlayScale({ auto = false } = {}) {
+  if (!overlayActive) return;
+  const info = overlayOtherSheetInfo();
+  if (!info) {
+    if (!auto) showToast('Both layers are the same sheet, so they already share a scale.');
+    return;
+  }
+  const baseFpi = scaleFeetPerInch;
+  const otherFpi = info.scaleFeetPerInch;
+  if (!(baseFpi > 0) || !(otherFpi > 0)) {
+    if (!auto) showToast(`Set a scale on ${baseFpi > 0 ? 'the overlaid sheet' : 'this sheet'} first, then Match scale.`, 'error');
+    return;
+  }
+  const layers = { ...overlayLayers };
+  const baseKey = overlayBaseKey();
+  const otherKey = baseKey === 'a' ? 'b' : 'a';
+  let otherPts;
+  try {
+    otherPts = await overlayPageWidthPt(layers[otherKey]);
+  } catch (err) {
+    if (!auto) showToast("Couldn't read the overlaid sheet's page size.", 'error');
+    return;
+  }
+  // Exited or switched pair while the PDF loaded.
+  if (!overlayActive || overlayLayers.a !== layers.a || overlayLayers.b !== layers.b) return;
+  const basePts = overlayCanonicalWidth / currentRenderScale;
+  let ratio = (otherPts * otherFpi) / (basePts * baseFpi);
+  if (Math.abs(ratio - 1) < 0.001) ratio = 1;
+  overlayTransform[otherKey].scale = ratio * (overlayTransform[baseKey].scale || 1);
+  computeOverlay({ fit: true });
+  syncOverlayScaleInput();
+  saveOverlayAlignment();
+  updateOverlayHiRes();
+  showToast(
+    ratio === 1
+      ? 'Both sheets are already at the same scale.'
+      : `Sized to match: ${scaleLabelFor(otherFpi)} sheet at ${Math.round(ratio * 10000) / 100}% against ${scaleLabelFor(baseFpi)}.`
+  );
 }
 
 // With a layer from another project, "A"/"B" alone doesn't say which drawing
@@ -2510,7 +2790,8 @@ function overlayRectOnLayer(rect, key) {
       (rect.y + cy * rect.h) * height - height / 2 - place.ty,
       -place.rotation
     );
-    return { x: d.x / width + 0.5, y: d.y / layerHeight + 0.5 };
+    const s = place.scale || 1;
+    return { x: d.x / s / width + 0.5, y: d.y / s / layerHeight + 0.5 };
   });
   const xs = corners.map((c) => c.x);
   const ys = corners.map((c) => c.y);
@@ -2608,7 +2889,7 @@ function overlayAlignmentStorageKey(idA, idB) {
 }
 
 function normalizedTransform(t) {
-  return { tx: t.tx / overlayCanonicalWidth, ty: t.ty / overlayCanonicalHeight, rotation: t.rotation };
+  return { tx: t.tx / overlayCanonicalWidth, ty: t.ty / overlayCanonicalHeight, rotation: t.rotation, scale: t.scale || 1 };
 }
 
 function canonicalTransform(t) {
@@ -2616,6 +2897,7 @@ function canonicalTransform(t) {
     tx: (Number(t && t.tx) || 0) * overlayCanonicalWidth,
     ty: (Number(t && t.ty) || 0) * overlayCanonicalHeight,
     rotation: Number(t && t.rotation) || 0,
+    scale: Number(t && t.scale) > 0 ? Number(t.scale) : 1,
   };
 }
 
@@ -2651,6 +2933,8 @@ function exitOverlay(rerender) {
   if (!overlayActive) return;
   if (freezeArmed) disarmFreezePane();
   overlayActive = false;
+  overlayHiRes = {}; // free the big canvases
+  overlayHiResToken++;
   overlayAlignActive = false;
   overlayDrag = null;
   document.getElementById('zoom-wrap').classList.remove('align-active');
@@ -2916,6 +3200,7 @@ async function pickOverlayTarget(otherSheet) {
     overlayExtraVersionSheets.set(otherSheet.current_version_id, {
       sheetId: otherSheet.id,
       projectId: otherSheet._projectId || projectId,
+      scaleFeetPerInch: otherSheet.scale_feet_per_inch || null,
     });
     overlayExtraVersionLabels.set(
       otherSheet.current_version_id,

@@ -101,7 +101,10 @@ function versionSheetIds(idA, idB) {
 function cleanTransform(t) {
   const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
   const rotation = [0, 90, 180, 270].includes(Number(t && t.rotation)) ? Number(t.rotation) : 0;
-  return { tx: num(t && t.tx), ty: num(t && t.ty), rotation };
+  // scale: size of this layer relative to the page (1 = unscaled). Stored
+  // inside the layers JSON, so no schema change.
+  const scale = Number(t && t.scale) > 0 && Number.isFinite(Number(t.scale)) ? Number(t.scale) : 1;
+  return { tx: num(t && t.tx), ty: num(t && t.ty), rotation, scale };
 }
 
 // GET /api/sheet-versions/:id/alignment?with=<otherVersionId>
