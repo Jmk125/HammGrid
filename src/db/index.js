@@ -399,6 +399,8 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_take_off_items_source ON take_off_items(
 // "Color by property" rule JSON (see public/js/takeoffColorRuleCore.js), NULL =
 // plain manual color. Items get their own copy from the template they came from.
 addColumnIfMissing('take_off_items', 'color_rule', 'TEXT');
+// Area fill opacity 0.05-1; NULL = the default (0.15, the old fixed look).
+addColumnIfMissing('take_off_items', 'fill_opacity', 'REAL');
 addColumnIfMissing('take_off_templates', 'color_rule', 'TEXT');
 // 1 = each use of the template picks a fresh random color (see sheet.js's template picker).
 addColumnIfMissing('take_off_templates', 'random_color', 'INTEGER NOT NULL DEFAULT 0');

@@ -736,7 +736,7 @@ function buildTakeoffExportPayload() {
     if (hiddenTakeoffItemIds.has(inst.item_id)) continue;
     const pts = inst.geometry && inst.geometry.points;
     if (!pts || pts.length === 0) continue;
-    const shape = { type: inst.item_type, shape: inst.item_shape, color: inst.item_color, points: pts.map(normPt) };
+    const shape = { type: inst.item_type, shape: inst.item_shape, color: inst.item_color, fill_opacity: inst.item_fill_opacity, points: pts.map(normPt) };
     if (inst.item_type === 'area' && inst.geometry.holes && inst.geometry.holes.length) {
       shape.holes = inst.geometry.holes.map((hole) => hole.map(normPt));
     }
@@ -5935,7 +5935,7 @@ function redrawTakeoff(livePt) {
       poly.setAttribute('points', linePts.map((p) => `${p.x},${p.y}`).join(' '));
     }
     poly.setAttribute('fill', color);
-    poly.setAttribute('fill-opacity', '0.15');
+    poly.setAttribute('fill-opacity', takeoffFillOpacity(activeItem && activeItem.fill_opacity));
   } else {
     poly = measureSvgNs('polyline');
     poly.setAttribute('points', linePts.map((p) => `${p.x},${p.y}`).join(' '));
@@ -6095,7 +6095,7 @@ function renderTakeoffInstances() {
       el.setAttribute('stroke', inst.item_color);
       el.setAttribute('stroke-width', takeoffStrokePx(true) / scale);
       el.setAttribute('fill', inst.item_color);
-      el.setAttribute('fill-opacity', '0.15');
+      el.setAttribute('fill-opacity', takeoffFillOpacity(inst.item_fill_opacity));
     } else {
       el = measureSvgNs('polyline');
       el.setAttribute('points', pts.map((p) => `${p.x},${p.y}`).join(' '));
@@ -7143,7 +7143,7 @@ function renderTakeoffEditOverlay() {
     shapeEl.setAttribute('stroke', color);
     shapeEl.setAttribute('stroke-width', takeoffStrokePx(editingInstance.item_type === 'area') / scale);
     shapeEl.setAttribute('fill', editingInstance.item_type === 'area' ? color : 'none');
-    shapeEl.setAttribute('fill-opacity', '0.15');
+    shapeEl.setAttribute('fill-opacity', takeoffFillOpacity(editingInstance.item_fill_opacity));
     shapeEl.id = 'takeoff-edit-shape'; // looked up by repositionTakeoffEditOverlay() - see there for why
     layer.appendChild(shapeEl);
   }
@@ -9267,6 +9267,11 @@ function openTakeoffNamingModal(type, onDone, prefill) {
 // unit of measure. Changing properties/formula here reflows every display
 // of this item's total immediately (see computeTakeoffOutput) - no need to
 // touch any already-placed geometry.
+// An item's area fill opacity (null/undefined = the default look, 0.15).
+function takeoffFillOpacity(value) {
+  return String(value == null ? 0.15 : value);
+}
+
 function openTakeoffEditModal(item) {
   openModal(`
     <h2>Edit take-off item</h2>
@@ -9277,7 +9282,14 @@ function openTakeoffEditModal(item) {
     </div>
     <div class="field">
       <label>Color</label>
-      <input type="color" id="takeoff-edit-color">
+      <div class="takeoff-color-row">
+        <input type="color" id="takeoff-edit-color">
+        <div class="takeoff-opacity-wrap" id="takeoff-edit-opacity-wrap" ${item.type === 'area' ? '' : 'hidden'}>
+          <span class="muted">Fill opacity</span>
+          <input type="range" id="takeoff-edit-opacity" min="5" max="100" step="5" title="How solid this item's area fill is on the drawing">
+          <span id="takeoff-edit-opacity-val" class="muted"></span>
+        </div>
+      </div>
     </div>
     <div id="takeoff-edit-advanced-root"></div>
     <p class="error" id="takeoff-edit-error" style="display:none;"></p>
@@ -9288,6 +9300,15 @@ function openTakeoffEditModal(item) {
   `);
   document.getElementById('takeoff-edit-name').value = item.name;
   document.getElementById('takeoff-edit-color').value = item.color;
+  const opacityEl = document.getElementById('takeoff-edit-opacity');
+  const opacityValEl = document.getElementById('takeoff-edit-opacity-val');
+  let opacityTouched = false;
+  opacityEl.value = Math.round(Number(takeoffFillOpacity(item.fill_opacity)) * 100);
+  opacityValEl.textContent = `${opacityEl.value}%`;
+  opacityEl.addEventListener('input', () => {
+    opacityTouched = true;
+    opacityValEl.textContent = `${opacityEl.value}%`;
+  });
 
   const editAdvancedRoot = document.getElementById('takeoff-edit-advanced-root');
   const advanced = setupAdvancedFields(editAdvancedRoot, {
@@ -9320,6 +9341,7 @@ function openTakeoffEditModal(item) {
         name: resolveTakeoffName(document.getElementById('takeoff-edit-name').value.trim(), properties),
         color: document.getElementById('takeoff-edit-color').value,
         color_rule: ruleColor.getRule(),
+        ...(opacityTouched ? { fill_opacity: Number(opacityEl.value) / 100 } : {}),
         properties,
         formula: formula || null,
         output_label: outputLabel || null,
@@ -9337,6 +9359,7 @@ function openTakeoffEditModal(item) {
         const fresh = sheetTakeoffInstances.find((i) => i.id === editingInstance.id);
         if (fresh) {
           editingInstance.item_color = fresh.item_color;
+          editingInstance.item_fill_opacity = fresh.item_fill_opacity;
           editingInstance.item_name = fresh.item_name;
         }
         renderTakeoffEditOverlay();

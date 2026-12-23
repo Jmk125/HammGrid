@@ -28,7 +28,7 @@ router.get('/', requireTakeoff, (req, res) => {
   }
   const instances = db
     .prepare(
-      `SELECT inst.*, ti.name AS item_name, ti.color AS item_color, ti.type AS item_type, ti.shape AS item_shape,
+      `SELECT inst.*, ti.name AS item_name, ti.color AS item_color, ti.fill_opacity AS item_fill_opacity, ti.type AS item_type, ti.shape AS item_shape,
               ti.properties AS item_properties, ti.formula AS item_formula, ti.output_label AS item_output_label
        FROM take_off_instances inst
        JOIN take_off_items ti ON ti.id = inst.item_id

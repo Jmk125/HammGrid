@@ -75,7 +75,7 @@ def draw_takeoff(page, t):
         sh.draw_polyline(outer)
         for hole in holes:
             sh.draw_polyline([to_pt(p) for p in hole])
-        sh.finish(color=c, fill=c, width=1.5, fill_opacity=0.15, even_odd=True, closePath=True)
+        sh.finish(color=c, fill=c, width=1.5, fill_opacity=(t.get('fill_opacity') if t.get('fill_opacity') is not None else 0.15), even_odd=True, closePath=True)
         sh.commit()
     else:  # linear, perimeter
         sh=page.new_shape()

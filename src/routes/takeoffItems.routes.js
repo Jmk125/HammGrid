@@ -140,6 +140,14 @@ router.patch('/:itemId', requireTakeoff, (req, res) => {
   if (!canMutate(item, req.session.user)) return res.status(403).json({ error: 'Forbidden' });
 
   const { name, color, properties, formula, output_label, folder_id } = req.body;
+  // Area fill opacity: a number 0.05-1, or null to go back to the default.
+  let fillOpacity = item.fill_opacity;
+  if (req.body.fill_opacity !== undefined) {
+    const v = req.body.fill_opacity;
+    if (v === null) fillOpacity = null;
+    else if (typeof v === 'number' && Number.isFinite(v) && v >= 0.05 && v <= 1) fillOpacity = v;
+    else return res.status(400).json({ error: 'fill_opacity must be between 0.05 and 1' });
+  }
   let propsJson = item.properties;
   if (properties !== undefined) {
     const propsResult = validateTakeoffProperties(properties);
@@ -161,7 +169,7 @@ router.patch('/:itemId', requireTakeoff, (req, res) => {
   let finalColor = color !== undefined ? color : item.color;
   if (rule && !rule.override) finalColor = colorRules.compute(rule, JSON.parse(propsJson)) || finalColor;
   db.prepare(
-    'UPDATE take_off_items SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ?, color_rule = ? WHERE id = ?'
+    'UPDATE take_off_items SET name = ?, color = ?, properties = ?, formula = ?, output_label = ?, folder_id = ?, color_rule = ?, fill_opacity = ? WHERE id = ?'
   ).run(
     name !== undefined && name.trim() ? name.trim() : item.name,
     finalColor,
@@ -170,6 +178,7 @@ router.patch('/:itemId', requireTakeoff, (req, res) => {
     output_label !== undefined ? String(output_label ?? '').trim() || null : item.output_label,
     folderId,
     rule ? JSON.stringify(rule) : null,
+    fillOpacity,
     item.id
   );
   const updated = db.prepare('SELECT * FROM take_off_items WHERE id = ?').get(item.id);

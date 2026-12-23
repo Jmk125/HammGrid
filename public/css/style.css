@@ -742,6 +742,13 @@ tr.ignored td { opacity: 0.5; }
 .color-rule-chip { width: 22px; height: 22px; border-radius: 4px; border: 1px solid var(--border); }
 .color-rule-lock { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .field input[type="color"]:disabled { opacity: 0.8; cursor: not-allowed; }
+/* Edit take-off item: the opacity slider only shows once Advanced is open,
+   and the color bar gives up that room to it. */
+.takeoff-color-row { display: flex; align-items: center; gap: 14px; }
+.takeoff-color-row input[type="color"] { flex: 1 1 auto; min-width: 0; width: auto; }
+.takeoff-opacity-wrap { display: none; flex: 0 0 46%; align-items: center; gap: 8px; font-size: 13px; }
+.takeoff-opacity-wrap input[type="range"] { flex: 1; min-width: 0; padding: 0; border: none; }
+.modal-advanced-open .takeoff-opacity-wrap:not([hidden]) { display: flex; }
 .takeoff-property-row {
   display: grid; grid-template-columns: 1fr 100px auto;
   gap: 6px; align-items: center; margin-bottom: 6px;
