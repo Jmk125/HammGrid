@@ -7148,6 +7148,34 @@ function renderTakeoffEditOverlay() {
     layer.appendChild(shapeEl);
   }
 
+  // Segments with both ends selected are highlighted too (white casing under
+  // a green line, so they read on any take-off color) and can be dragged. The
+  // untouched "everything selected" default on entering edit mode is left
+  // plain - outlining the whole shape there would just be noise.
+  if (!takeoffEditDefaultSelection && editingInstance.item_type !== 'count') {
+    for (const [ring, ringPts] of takeoffEditRings()) {
+      const closed = ring !== 'outer' || editingInstance.item_type === 'area';
+      const segCount = closed ? ringPts.length : ringPts.length - 1;
+      for (let i = 0; i < segCount; i++) {
+        const j = (i + 1) % ringPts.length;
+        if (!editSelectedPointIndices.has(`${ring}:${i}`) || !editSelectedPointIndices.has(`${ring}:${j}`)) continue;
+        for (const [width, stroke, opacity] of [[9, '#ffffff', 0.9], [5, '#22c55e', 1]]) {
+          const ln = measureSvgNs('line');
+          ln.setAttribute('data-seg', `${ring}:${i}`); // updated in place by repositionTakeoffEditOverlay()
+          ln.setAttribute('x1', ringPts[i].x);
+          ln.setAttribute('y1', ringPts[i].y);
+          ln.setAttribute('x2', ringPts[j].x);
+          ln.setAttribute('y2', ringPts[j].y);
+          ln.setAttribute('stroke', stroke);
+          ln.setAttribute('stroke-opacity', opacity);
+          ln.setAttribute('stroke-width', width / scale);
+          ln.setAttribute('stroke-linecap', 'round');
+          layer.appendChild(ln);
+        }
+      }
+    }
+  }
+
   for (const [ring, ringPts] of takeoffEditRings()) {
     ringPts.forEach((p, i) => {
       const key = `${ring}:${i}`;
@@ -7156,14 +7184,31 @@ function renderTakeoffEditOverlay() {
       c.setAttribute('data-key', key); // looked up by repositionTakeoffEditOverlay() - see there for why
       c.setAttribute('cx', p.x);
       c.setAttribute('cy', p.y);
-      c.setAttribute('r', 7 / scale);
-      // Selected points are solid green - deliberately a different hue from
-      // the blue used everywhere else in edit mode (unselected point
-      // outline, marquee box, brush cursor), so a selection is unambiguous
-      // at a glance instead of blending into the rest of the blue chrome.
-      c.setAttribute('fill', selected ? '#16a34a' : '#fff');
-      c.setAttribute('stroke', selected ? '#16a34a' : '#2563eb');
-      c.setAttribute('stroke-width', 2 / scale);
+      if (selected) {
+        // Selected points: bright green core, white band, dark outer ring - the
+        // three tones together stay visible over any take-off color or
+        // background. Deliberately a different hue from the blue used
+        // everywhere else in edit mode, so a selection is unambiguous.
+        const ring2 = measureSvgNs('circle');
+        ring2.setAttribute('data-key', key);
+        ring2.setAttribute('cx', p.x);
+        ring2.setAttribute('cy', p.y);
+        ring2.setAttribute('r', 11.5 / scale);
+        ring2.setAttribute('fill', 'none');
+        ring2.setAttribute('stroke', '#0f172a');
+        ring2.setAttribute('stroke-opacity', '0.85');
+        ring2.setAttribute('stroke-width', 2 / scale);
+        layer.appendChild(ring2);
+        c.setAttribute('r', 8.5 / scale);
+        c.setAttribute('fill', '#22c55e');
+        c.setAttribute('stroke', '#ffffff');
+        c.setAttribute('stroke-width', 3 / scale);
+      } else {
+        c.setAttribute('r', 7 / scale);
+        c.setAttribute('fill', '#fff');
+        c.setAttribute('stroke', '#2563eb');
+        c.setAttribute('stroke-width', 2 / scale);
+      }
       layer.appendChild(c);
     });
   }
@@ -7223,14 +7268,27 @@ function repositionTakeoffEditOverlay(movedKeys) {
   }
 
   for (const key of movedKeys) {
-    const c = layer.querySelector(`circle[data-key="${key}"]`);
-    if (!c) continue;
     const [ring, idxStr] = key.split(':');
     const idx = Number(idxStr);
     const p = ring === 'outer' ? pts[idx] : holes[Number(ring)][idx];
     if (!p) continue;
-    c.setAttribute('cx', p.x);
-    c.setAttribute('cy', p.y);
+    // A selected point is drawn as more than one circle (core + outer ring).
+    for (const c of layer.querySelectorAll(`circle[data-key="${key}"]`)) {
+      c.setAttribute('cx', p.x);
+      c.setAttribute('cy', p.y);
+    }
+  }
+  for (const ln of layer.querySelectorAll('line[data-seg]')) {
+    const [ring, idxStr] = ln.getAttribute('data-seg').split(':');
+    const arr = ring === 'outer' ? pts : holes[Number(ring)];
+    const i = Number(idxStr);
+    const a = arr && arr[i];
+    const b = arr && arr[(i + 1) % arr.length];
+    if (!a || !b) continue;
+    ln.setAttribute('x1', a.x);
+    ln.setAttribute('y1', a.y);
+    ln.setAttribute('x2', b.x);
+    ln.setAttribute('y2', b.y);
   }
 }
 
@@ -7257,6 +7315,36 @@ function setupTakeoffEditInteraction() {
     // Touch gets a bigger hit radius than mouse - a fingertip is nowhere
     // near as precise as a cursor, and the default 10px was tuned for mouse.
     const hitPoint = hitTestTakeoffEditPoint(pt, e.touches ? 16 : 10);
+
+    // Ctrl/Cmd/Shift + click adds or removes points from the selection (a
+    // line with both ends selected highlights on its own).
+    const additive = !e.touches && (e.ctrlKey || e.metaKey || e.shiftKey) && !takeoffEditSelectMode;
+    if (hitPoint !== null && additive) {
+      if (takeoffEditDefaultSelection) editSelectedPointIndices = new Set(); // start from nothing, not "everything"
+      takeoffEditDefaultSelection = false;
+      takeoffLastClickPoint = null;
+      if (editSelectedPointIndices.has(hitPoint)) editSelectedPointIndices.delete(hitPoint);
+      else {
+        editSelectedPointIndices.add(hitPoint);
+        takeoffEditDrag = { startPt: pt, moved: false }; // newly added: can be dragged with the rest right away
+      }
+      renderTakeoffEditOverlay();
+      return;
+    }
+    if (hitPoint === null && additive) {
+      const seg = hitTestTakeoffEditSegment(pt);
+      if (seg) {
+        if (takeoffEditDefaultSelection) editSelectedPointIndices = new Set();
+        takeoffEditDefaultSelection = false;
+        if (seg.every((k) => editSelectedPointIndices.has(k))) seg.forEach((k) => editSelectedPointIndices.delete(k));
+        else {
+          seg.forEach((k) => editSelectedPointIndices.add(k));
+          takeoffEditDrag = { startPt: pt, moved: false };
+        }
+        renderTakeoffEditOverlay();
+        return;
+      }
+    }
 
     if (hitPoint !== null) {
       const now = Date.now();
@@ -7309,9 +7397,20 @@ function setupTakeoffEditInteraction() {
         insertTakeoffEditPoint(hitSegment, pt);
         return;
       }
-      editSelectedPointIndices = new Set(hitSegment);
-      takeoffEditDefaultSelection = false;
-      renderTakeoffEditOverlay();
+      // Like a point: a plain click narrows to this segment's two ends,
+      // unless both already belong to a selection built on purpose (then the
+      // whole selection stays and drags together).
+      const bothSelected = editSelectedPointIndices.has(hitSegment[0]) && editSelectedPointIndices.has(hitSegment[1]);
+      if (takeoffEditDefaultSelection || !bothSelected) {
+        editSelectedPointIndices = new Set(hitSegment);
+        takeoffEditDefaultSelection = false;
+        renderTakeoffEditOverlay();
+      }
+      // Drag the line to move it and its points (not while box/brush is armed).
+      if (!takeoffEditSelectMode) {
+        takeoffEditDrag = { startPt: pt, moved: false };
+        if (e.touches) magnifierLens.showAtCorner(pt);
+      }
       return;
     }
 
@@ -8687,6 +8786,9 @@ async function undoLastTakeoffPlacement() {
 
 function setupTakeoffInteraction() {
   const svg = document.getElementById('markup-svg');
+  // True once a press-and-drag has started a linear/perimeter run; the click
+  // fired by releasing the button then ends it (see the press handlers below).
+  let dragDrawActive = false;
   // Capture phase, same reasoning as measure's listener - an existing markup
   // hit-area would otherwise swallow the click via stopPropagation() first.
   svg.addEventListener(
@@ -8808,6 +8910,22 @@ function setupTakeoffInteraction() {
         return;
       }
 
+      // Released a press-and-drag (see linePress below): the start point is
+      // already down, so the release point ends the run - same as double-
+      // clicking it. (A linear take-off finishes at 2 points just below.)
+      if (dragDrawActive) {
+        dragDrawActive = false;
+        if (takeoffTool === 'perimeter' && takeoffPoints.length === 1) {
+          const scale = zoomPan ? zoomPan.state.scale : 1;
+          const start = takeoffPoints[0];
+          if (Math.hypot(pt.x - start.x, pt.y - start.y) < 2 / scale) return; // released where it started - keep the start, carry on clicking
+          pushDraftPoints(pt);
+          redrawTakeoff();
+          finishTakeoffInstance();
+          return;
+        }
+      }
+
       // A fresh linear instance is always exactly 2 clicks; a linear
       // instance being extended via "Continue Item" already starts with 2+
       // seeded points, so it behaves like perimeter/area instead - keep
@@ -8887,6 +9005,40 @@ function setupTakeoffInteraction() {
     if (Math.hypot(e.clientX - spacedPress.x, e.clientY - spacedPress.y) <= 6) return;
     const nearby = snapToPointsEnabled && findNearbyTakeoffSnapPoint(spacedPress.pt);
     pushDraftPoints(nearby ? { x: nearby.x, y: nearby.y } : spacedPress.pt);
+  });
+
+  // Press-and-drag for a linear / perimeter run, as an alternative to
+  // click-click: once the mouse moves with the button down, the press spot
+  // becomes the start, and releasing ends the run at the release point.
+  let linePress = null;
+  svg.addEventListener('mousedown', (e) => {
+    linePress =
+      e.button === 0 &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      (takeoffTool === 'linear' || takeoffTool === 'perimeter') &&
+      !spacedCountActive() &&
+      !continuingInstanceId &&
+      !awaitingArcThrough &&
+      !arcThroughPoint &&
+      takeoffPoints.length === 0
+        ? { x: e.clientX, y: e.clientY, pt: getMeasureSvgPoint(e) }
+        : null;
+  });
+  window.addEventListener('mouseup', () => {
+    linePress = null;
+    // The release's click fires right after this; clear the flag once it's had its chance.
+    setTimeout(() => {
+      dragDrawActive = false;
+    }, 0);
+  });
+  svg.addEventListener('mousemove', (e) => {
+    if (!linePress || takeoffPoints.length > 0) return;
+    if (Math.hypot(e.clientX - linePress.x, e.clientY - linePress.y) <= 6) return;
+    const nearby = snapToPointsEnabled && findNearbyTakeoffSnapPoint(linePress.pt);
+    pushDraftPoints(nearby ? { x: nearby.x, y: nearby.y } : linePress.pt);
+    dragDrawActive = true;
+    linePress = null;
   });
 
   svg.addEventListener('mousemove', (e) => {
