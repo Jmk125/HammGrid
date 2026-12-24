@@ -77,6 +77,14 @@ function renderMarkup(m) {
     node.setAttribute('fill', style.color || '#e11d48');
     node.setAttribute('font-size', 18 / (zoomPan ? zoomPan.state.scale : 1));
     node.textContent = m.geometry.text || '';
+  } else if (m.type === 'polygon') {
+    node = el('polygon');
+    node.setAttribute('points', (m.geometry.points || []).map((p) => `${p.x * w},${p.y * h}`).join(' '));
+    node.setAttribute('fill', style.color || '#e11d48');
+    node.setAttribute('fill-opacity', '0.15');
+    node.setAttribute('stroke', style.color || '#e11d48');
+    node.setAttribute('stroke-width', (style.strokeWidth || 2) / (zoomPan ? zoomPan.state.scale : 1));
+    node.setAttribute('stroke-linejoin', 'round');
   } else {
     node = el(m.type === 'line' || m.type === 'arrow' ? 'line' : 'rect');
     if (m.type === 'line' || m.type === 'arrow') {

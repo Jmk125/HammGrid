@@ -26,6 +26,8 @@ const TOOL_ICONS = {
   arrow:
     '<svg viewBox="0 0 20 20"><line x1="3" y1="17" x2="15" y2="5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 5 L15 5 L15 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   rect: '<svg viewBox="0 0 20 20"><rect x="3" y="5" width="14" height="10" stroke="currentColor" stroke-width="2" fill="none"/></svg>',
+  polygon:
+    '<svg viewBox="0 0 20 20"><path d="M3 14 L5 5 L11 3 L17 8 L14 16 Z" stroke="currentColor" stroke-width="1.8" fill="currentColor" fill-opacity="0.2" stroke-linejoin="round"/></svg>',
   cloud:
     '<svg viewBox="0 0 20 20"><path d="M5 14c-1.7 0-3-1.3-3-3 0-1.5 1.1-2.7 2.5-3-0.1-0.3-0.1-0.6-0.1-0.9 0-1.9 1.6-3.5 3.5-3.5 1.2 0 2.3 0.6 2.9 1.6 0.4-0.2 0.9-0.3 1.4-0.3 1.7 0 3.1 1.3 3.2 3 1.5 0.3 2.6 1.6 2.6 3.1 0 1.7-1.3 3-3 3H5z" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/></svg>',
   text: '<svg viewBox="0 0 20 20"><text x="4" y="15" font-size="14" font-weight="700" fill="currentColor" font-family="sans-serif">T</text></svg>',
@@ -185,6 +187,8 @@ export function initMarkups({
   let editingId = null;
   let handleDrag = null;
   let bodyDrag = null;
+  // Polygon tool: click-by-click draft (not the press-drag-release `drawing`).
+  let polyDraft = null; // { points: [{x,y} in svg px], el, lastAt, lastPt }
   // Select-several mode (the 'multiselect' tool): ids picked for a bulk
   // publish/unpublish/delete.
   const multiIds = new Set();
@@ -379,6 +383,14 @@ export function initMarkups({
       const y2 = m.geometry.y2 * h;
       return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
     }
+    if (m.type === 'polygon') {
+      const pts = m.geometry.points || [];
+      const xs = pts.map((p) => p.x * w);
+      const ys = pts.map((p) => p.y * h);
+      const x0 = Math.min(...xs);
+      const y0 = Math.min(...ys);
+      return { x: x0, y: y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0 };
+    }
     if (isTextbox(m)) {
       const L = textboxLayout(m, w, h);
       return { x: L.x, y: L.y, w: L.w, h: L.h };
@@ -429,6 +441,15 @@ export function initMarkups({
       node.setAttribute('stroke-width', strokeWidth);
       node.setAttribute('fill', '#ffffff');
       node.setAttribute('fill-opacity', '0.001');
+      node.style.pointerEvents = 'all';
+    } else if (m.type === 'polygon') {
+      node = el('polygon');
+      node.setAttribute('points', (m.geometry.points || []).map((p) => `${p.x * w},${p.y * h}`).join(' '));
+      node.setAttribute('stroke', color);
+      node.setAttribute('stroke-width', strokeWidth);
+      node.setAttribute('stroke-linejoin', 'round');
+      node.setAttribute('fill', color);
+      node.setAttribute('fill-opacity', '0.15');
       node.style.pointerEvents = 'all';
     } else if (isTextbox(m)) {
       node = buildTextboxNode(m, w, h, { color, strokeWidth });
@@ -501,7 +522,7 @@ export function initMarkups({
     node.addEventListener('click', (e) => {
       e.stopPropagation();
       // Select-several mode toggles on release instead (finishMultiSelect).
-      if (editingId === m.id || activeTool === 'multiselect') return;
+      if (editingId === m.id || activeTool === 'multiselect' || activeTool === 'polygon') return;
       selectMarkup(m.id);
     });
     return node;
@@ -540,6 +561,36 @@ export function initMarkups({
         m.geometry.x2 = pt.x / w;
         m.geometry.y2 = pt.y / h;
       });
+    } else if (m.type === 'polygon') {
+      const pts = m.geometry.points;
+      // Small midpoint dots: grab one to add a corner there and drag it.
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const mid = el('circle');
+        mid.setAttribute('cx', ((a.x + b.x) / 2) * w);
+        mid.setAttribute('cy', ((a.y + b.y) / 2) * h);
+        mid.setAttribute('r', 4 / currentZoomScale);
+        mid.classList.add('markup-handle');
+        mid.style.opacity = '0.6';
+        const grab = (e) => {
+          if (e.touches && !isPrimaryTouch(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const np = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          pts.splice(i + 1, 0, np);
+          handleDrag = { markup: m, onDrag: (pt) => { np.x = pt.x / w; np.y = pt.y / h; } };
+        };
+        mid.addEventListener('mousedown', grab);
+        mid.addEventListener('touchstart', grab, { passive: false });
+        group.appendChild(mid);
+      }
+      for (const p of pts) {
+        handleAt(p.x * w, p.y * h, (pt) => {
+          p.x = pt.x / w;
+          p.y = pt.y / h;
+        });
+      }
     } else if (m.type === 'rect' || m.type === 'cloud' || m.type === 'flag' || isTextbox(m)) {
       const corners = [
         ['x', 'y'],
@@ -1993,6 +2044,7 @@ export function initMarkups({
       setMarkupsHidden(false);
       showToast('Markups shown again.', 'info');
     }
+    cancelPolygonDraft();
     activeTool = tool;
     multiIds.clear();
     deselect();
@@ -2009,6 +2061,7 @@ export function initMarkups({
     { tool: 'line', icon: TOOL_ICONS.line, title: 'Line' },
     { tool: 'arrow', icon: TOOL_ICONS.arrow, title: 'Arrow' },
     { tool: 'rect', icon: TOOL_ICONS.rect, title: 'Rectangle' },
+    { tool: 'polygon', icon: TOOL_ICONS.polygon, title: 'Polygon - click each corner; double-click, Enter or click the first point to finish; Backspace undoes a point; Esc cancels' },
     { tool: 'cloud-small', icon: TOOL_ICONS.cloud, badge: 'S', title: 'Cloud (small)' },
     { tool: 'cloud-large', icon: TOOL_ICONS.cloud, badge: 'L', title: 'Cloud (large)' },
     { tool: 'text', icon: TOOL_ICONS.text, title: 'Text' },
@@ -2044,6 +2097,13 @@ export function initMarkups({
   }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') activateTool('select');
+    if (polyDraft) {
+      const t = document.activeElement && document.activeElement.tagName;
+      if (t !== 'INPUT' && t !== 'TEXTAREA' && t !== 'SELECT') {
+        if (e.key === 'Enter') { e.preventDefault(); finishPolygon(); }
+        else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); polygonUndoPoint(); }
+      }
+    }
     // One-shot shortcut for the Flag tool, same toggle-off-if-already-active
     // behavior as clicking its icon (see the tool-grid click handler above).
     // Frozen reference panes used to own "F" (see sheet.js's
@@ -2124,6 +2184,12 @@ export function initMarkups({
       svgEl.appendChild(previewEl);
       return;
     }
+    if (activeTool === 'polygon') {
+      if (evt.target.closest && evt.target.closest('.markup-handle')) return;
+      evt.preventDefault();
+      addPolygonPoint(getSvgPoint(evt));
+      return;
+    }
     if (activeTool === 'select' || evt.target !== svgEl) return;
     evt.preventDefault();
     const pt = getSvgPoint(evt);
@@ -2176,7 +2242,99 @@ export function initMarkups({
     svgEl.appendChild(previewEl);
   }
 
+  // ---- Polygon tool ----
+  function drawPolygonPreview(cursor) {
+    if (!polyDraft) return;
+    if (!polyDraft.el) {
+      polyDraft.el = el('g');
+      polyDraft.el.classList.add('markup-draft');
+      polyDraft.el.style.pointerEvents = 'none';
+      svgEl.appendChild(polyDraft.el);
+    }
+    const g = polyDraft.el;
+    g.innerHTML = '';
+    const pts = cursor ? [...polyDraft.points, cursor] : polyDraft.points;
+    const sw = Number(widthInput.value) / currentZoomScale;
+    if (pts.length >= 3) {
+      const fill = el('polygon');
+      fill.setAttribute('points', pts.map((p) => `${p.x},${p.y}`).join(' '));
+      fill.setAttribute('fill', colorInput.value);
+      fill.setAttribute('fill-opacity', '0.12');
+      fill.setAttribute('stroke', 'none');
+      g.appendChild(fill);
+    }
+    const line = el('polyline');
+    line.setAttribute('points', pts.map((p) => `${p.x},${p.y}`).join(' '));
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', colorInput.value);
+    line.setAttribute('stroke-width', sw);
+    line.setAttribute('stroke-dasharray', `${4 / currentZoomScale} ${2 / currentZoomScale}`);
+    line.setAttribute('stroke-linejoin', 'round');
+    g.appendChild(line);
+    polyDraft.points.forEach((p, i) => {
+      const dot = el('circle');
+      dot.setAttribute('cx', p.x);
+      dot.setAttribute('cy', p.y);
+      dot.setAttribute('r', (i === 0 ? 6 : 3.5) / currentZoomScale);
+      dot.setAttribute('fill', i === 0 ? '#ffffff' : colorInput.value);
+      dot.setAttribute('stroke', colorInput.value);
+      dot.setAttribute('stroke-width', 1.5 / currentZoomScale);
+      g.appendChild(dot);
+    });
+  }
+
+  function addPolygonPoint(pt) {
+    const near = 10 / currentZoomScale;
+    if (!polyDraft) polyDraft = { points: [], el: null, lastAt: 0, lastPt: null };
+    const pts = polyDraft.points;
+    const now = Date.now();
+    // Double-click / double-tap finishes (this click is the second half of it).
+    if (polyDraft.lastPt && now - polyDraft.lastAt < 450 && Math.hypot(pt.x - polyDraft.lastPt.x, pt.y - polyDraft.lastPt.y) < near) {
+      finishPolygon();
+      return;
+    }
+    // Clicking back on the first point closes the shape.
+    if (pts.length >= 3 && Math.hypot(pt.x - pts[0].x, pt.y - pts[0].y) < near) {
+      finishPolygon();
+      return;
+    }
+    pts.push(pt);
+    polyDraft.lastAt = now;
+    polyDraft.lastPt = pt;
+    drawPolygonPreview(null);
+  }
+
+  function polygonUndoPoint() {
+    if (!polyDraft) return;
+    polyDraft.points.pop();
+    polyDraft.lastPt = null;
+    if (!polyDraft.points.length) cancelPolygonDraft();
+    else drawPolygonPreview(null);
+  }
+
+  function cancelPolygonDraft() {
+    if (!polyDraft) return;
+    if (polyDraft.el) polyDraft.el.remove();
+    polyDraft = null;
+  }
+
+  async function finishPolygon() {
+    if (!polyDraft) return;
+    const pts = polyDraft.points;
+    cancelPolygonDraft();
+    if (pts.length < 3) return;
+    const { w, h } = vbSize();
+    const markup = await createMarkup('polygon', { points: pts.map((p) => ({ x: p.x / w, y: p.y / h })) });
+    activateTool('select');
+    if (markup) selectMarkup(markup.id);
+  }
+
   function updateDrawing(evt) {
+    if (polyDraft && activeTool === 'polygon') {
+      evt.preventDefault();
+      drawPolygonPreview(getSvgPoint(evt));
+      return;
+    }
     if (!drawing) return;
     evt.preventDefault();
     const pt = getSvgPoint(evt);
@@ -2339,7 +2497,9 @@ export function initMarkups({
       const dy = (pt.y - bodyDrag.start.y) / h;
       const g = bodyDrag.origGeometry;
       const m = bodyDrag.markup;
-      if (m.type === 'line' || m.type === 'arrow') {
+      if (m.type === 'polygon') {
+        m.geometry = { ...g, points: g.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+      } else if (m.type === 'line' || m.type === 'arrow') {
         m.geometry = { x1: g.x1 + dx, y1: g.y1 + dy, x2: g.x2 + dx, y2: g.y2 + dy };
       } else if (m.type === 'text') {
         m.geometry = { ...g, x: g.x + dx, y: g.y + dy };
@@ -2364,7 +2524,9 @@ export function initMarkups({
       const dy = (pt.y - bodyDrag.start.y) / h;
       const g = bodyDrag.origGeometry;
       const m = bodyDrag.markup;
-      if (m.type === 'line' || m.type === 'arrow') {
+      if (m.type === 'polygon') {
+        m.geometry = { ...g, points: g.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+      } else if (m.type === 'line' || m.type === 'arrow') {
         m.geometry = { x1: g.x1 + dx, y1: g.y1 + dy, x2: g.x2 + dx, y2: g.y2 + dy };
       } else if (m.type === 'text') {
         m.geometry = { ...g, x: g.x + dx, y: g.y + dy };

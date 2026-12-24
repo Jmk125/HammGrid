@@ -3,7 +3,7 @@ const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router({ mergeParams: true });
-const TYPES = ['line', 'arrow', 'cloud', 'text', 'rect', 'flag', 'photo'];
+const TYPES = ['line', 'arrow', 'cloud', 'text', 'rect', 'flag', 'photo', 'polygon'];
 
 router.get('/', requireAuth, (req, res) => {
   const markups = db

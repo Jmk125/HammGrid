@@ -23,6 +23,9 @@ def draw_markup(page, m):
     elif t in ('rect','cloud'):
         rect=fitz.Rect(g.get('x',0)*w,g.get('y',0)*h,(g.get('x',0)+g.get('w',0))*w,(g.get('y',0)+g.get('h',0))*h)
         page.draw_rect(rect,color=c,width=width)
+    elif t=='polygon':
+        pts=[fitz.Point(p.get('x',0)*w,p.get('y',0)*h) for p in (g.get('points') or [])]
+        if len(pts)>=3: page.draw_polyline(pts,color=c,fill=c,fill_opacity=0.15,width=width,closePath=True)
     elif t=='text' and (g.get('w') or 0)>0 and (g.get('h') or 0)>0:
         # Text box: font fills the box (largest size that fits), matching the on-screen
         # auto-fit. insert_textbox returns <0 and draws nothing when text overflows.
