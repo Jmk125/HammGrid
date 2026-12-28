@@ -4,6 +4,7 @@ import { computeTakeoffOutput, parseTakeoffProperties, resolveTakeoffName } from
 import { setupColorRuleEditor, bindRuleColor, templateSwatchStyle } from '/js/takeoffColorRuleUI.js';
 import { getDefaultTakeoffFolderId, setDefaultTakeoffFolderId } from '/js/takeoffDefaultFolder.js';
 import { createCompareView } from '/js/takeoffCompare.js';
+import { createAlternatesView } from '/js/takeoffAlternatesView.js';
 import { fetchSchedules, downloadCsv } from '/js/schedule.js';
 import * as scheduleModel from '/js/scheduleModel.js';
 
@@ -31,6 +32,7 @@ let allAssemblyTemplates = null; // global assembly-template library, fetched la
 let allFolders = null; // project-scoped, loaded at init (used by both the By Take-off grouping and the edit modal's folder picker)
 let currentView = 'by-item';
 let compareView = null; // created in setupViewAndSearch
+let alternatesView = null; // created in setupViewAndSearch
 let searchTerm = '';
 let disciplineFilter = ''; // only meaningful in the By Sheet view - a take-off item has no discipline of its own
 
@@ -308,6 +310,10 @@ function csvEscape(value) {
 // matching the search) or every item. Other views have no folders to collapse,
 // so they export the search-filtered list straight away.
 function exportTakeoffsCsv() {
+  if (currentView === 'by-alternate') {
+    alternatesView.exportCsv();
+    return;
+  }
   if (currentView !== 'by-item') {
     downloadTakeoffsCsv(allItems.filter((i) => matchesSearch(i.name, searchTerm)));
     return;
@@ -367,6 +373,13 @@ async function toggleBreakdown(item, expandBtn, breakdownRow) {
   cell.innerHTML = '<p class="muted">Loading...</p>';
   try {
     const { sheets } = await api('GET', `/api/projects/${projectId}/take-off-items/${item.id}/breakdown`);
+    let alternatesHtml = '';
+    try {
+      await alternatesView.ensureLoaded();
+      alternatesHtml = alternatesView.itemBreakdownHtml(item);
+    } catch (err) {
+      // Alternates are an extra - never block the drawings list on them.
+    }
     if (sheets.length === 0) {
       cell.innerHTML = '<p class="muted">Not placed on any sheet yet.</p>';
       return;
@@ -384,7 +397,7 @@ async function toggleBreakdown(item, expandBtn, breakdownRow) {
         </tr>`;
       })
       .join('');
-    cell.innerHTML = `<table class="takeoff-breakdown-table"><thead><tr><th>Drawing</th><th>Total</th><th>Take-off Qty</th><th>Perimeter</th></tr></thead><tbody>${rows}</tbody></table>`;
+    cell.innerHTML = `<table class="takeoff-breakdown-table"><thead><tr><th>Drawing</th><th>Total</th><th>Take-off Qty</th><th>Perimeter</th></tr></thead><tbody>${rows}</tbody></table>${alternatesHtml}`;
   } catch (err) {
     cell.innerHTML = `<p class="error">Failed to load: ${escapeHtml(err.message)}</p>`;
   }
@@ -892,7 +905,7 @@ function itemFolderKeys() {
 
 function updateExpandAllButtonLabel() {
   const btn = document.getElementById('takeoff-expand-all-btn');
-  if (currentView === 'by-item') {
+  if (currentView === 'by-item' || currentView === 'by-alternate') {
     const keys = itemFolderKeys();
     btn.textContent = keys.some((k) => collapsedItemFolders.has(k)) ? 'Expand all' : 'Collapse all';
     btn.disabled = keys.length === 0;
@@ -905,12 +918,13 @@ function updateExpandAllButtonLabel() {
 }
 
 function toggleExpandAll() {
-  if (currentView === 'by-item') {
+  if (currentView === 'by-item' || currentView === 'by-alternate') {
     const keys = itemFolderKeys();
     if (keys.some((k) => collapsedItemFolders.has(k))) collapsedItemFolders.clear();
     else keys.forEach((k) => collapsedItemFolders.add(k));
     saveCollapsedFolders(itemFolderCollapseKey, collapsedItemFolders);
-    renderByItemTable();
+    if (currentView === 'by-alternate') alternatesView.render();
+    else renderByItemTable();
     return;
   }
   const btns = [...currentViewContainer().querySelectorAll('.takeoff-expand-btn')];
@@ -938,12 +952,37 @@ function setupViewAndSearch() {
     getSearchTerm: () => searchTerm,
     getFolders: () => allFolders || [],
   });
+  alternatesView = createAlternatesView({
+    projectId,
+    api,
+    escapeHtml,
+    getItems: () => allItems,
+    getFolders: () => allFolders || [],
+    folderChildrenMap,
+    isCollapsed: (key) => collapsedItemFolders.has(String(key)),
+    toggleCollapsed: (key) => {
+      key = String(key);
+      if (collapsedItemFolders.has(key)) collapsedItemFolders.delete(key);
+      else collapsedItemFolders.add(key);
+      saveCollapsedFolders(itemFolderCollapseKey, collapsedItemFolders);
+    },
+    matchesSearch,
+    getSearchTerm: () => searchTerm,
+    outputAndRawParts,
+    outputAndRawNumeric,
+    formatType,
+    csvEscape,
+    promptModal,
+    confirmModal,
+    showToast,
+  });
   document.querySelectorAll('#takeoff-view-mode button').forEach((btn) => {
     btn.addEventListener('click', async () => {
       currentView = btn.dataset.view;
       document.querySelectorAll('#takeoff-view-mode button').forEach((b) => b.classList.toggle('active', b === btn));
       document.getElementById('takeoff-by-item-view').style.display = currentView === 'by-item' ? '' : 'none';
       document.getElementById('takeoff-by-sheet-view').style.display = currentView === 'by-sheet' ? '' : 'none';
+      document.getElementById('takeoff-by-alternate-view').style.display = currentView === 'by-alternate' ? '' : 'none';
       document.getElementById('takeoff-compare-view').style.display = currentView === 'compare' ? '' : 'none';
       document.getElementById('takeoff-templates-view').style.display = currentView === 'templates' ? '' : 'none';
       document.getElementById('takeoff-assembly-templates-view').style.display = currentView === 'assemblies' ? '' : 'none';
@@ -957,6 +996,7 @@ function setupViewAndSearch() {
       const isListView = currentView === 'templates' || currentView === 'assemblies' || currentView === 'schedules';
       document.getElementById('takeoff-search').style.display = isListView ? 'none' : '';
       document.getElementById('takeoff-expand-all-btn').style.display = isListView || currentView === 'compare' ? 'none' : '';
+      updateExpandAllButtonLabel();
       // CSV export is this project's item list, not the comparison.
       document.getElementById('takeoff-export-csv-btn').style.display = currentView === 'compare' || currentView === 'schedules' ? 'none' : '';
       document.getElementById('takeoff-new-template-btn').style.display = currentView === 'templates' ? '' : 'none';
@@ -966,6 +1006,8 @@ function setupViewAndSearch() {
       if (currentView === 'by-sheet') {
         if (!bySheetRows) await loadBySheetRows();
         renderBySheetTable();
+      } else if (currentView === 'by-alternate') {
+        await alternatesView.render();
       } else if (currentView === 'compare') {
         await compareView.open();
       } else if (currentView === 'templates') {

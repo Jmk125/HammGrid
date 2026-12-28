@@ -570,3 +570,38 @@ CREATE TABLE IF NOT EXISTS earthwork_shapes (
 );
 CREATE INDEX IF NOT EXISTS idx_earthwork_shapes_job ON earthwork_shapes(job_id);
 CREATE INDEX IF NOT EXISTS idx_earthwork_shapes_sheet ON earthwork_shapes(sheet_id);
+
+-- Take-off "alternates": a named group (e.g. "Alternate 1") with shapes drawn
+-- on one or more sheets. Nothing about a take-off is stored per alternate -
+-- how much of each placed instance falls inside an alternate's shapes is
+-- worked out on demand from geometry (see lib/takeoffAlternates.js), so
+-- drawing or reshaping a shape after the fact re-sorts existing take-offs.
+CREATE TABLE IF NOT EXISTS take_off_alternates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '#f97316',
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- points: JSON [{x, y}, ...] in the same drawing-pixel space as
+-- take_off_instances.geometry (a box is just 4 points).
+CREATE TABLE IF NOT EXISTS take_off_alternate_zones (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  alternate_id INTEGER NOT NULL REFERENCES take_off_alternates(id) ON DELETE CASCADE,
+  sheet_id INTEGER NOT NULL REFERENCES sheets(id) ON DELETE CASCADE,
+  points TEXT NOT NULL,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- Manual "this whole instance belongs to that alternate" overrides, for work
+-- that counts toward an alternate without sitting inside one of its shapes.
+CREATE TABLE IF NOT EXISTS take_off_alternate_instances (
+  alternate_id INTEGER NOT NULL REFERENCES take_off_alternates(id) ON DELETE CASCADE,
+  instance_id INTEGER NOT NULL REFERENCES take_off_instances(id) ON DELETE CASCADE,
+  PRIMARY KEY (alternate_id, instance_id)
+);
+CREATE INDEX IF NOT EXISTS idx_take_off_alternates_project ON take_off_alternates(project_id);
+CREATE INDEX IF NOT EXISTS idx_take_off_alternate_zones_alt ON take_off_alternate_zones(alternate_id);
+CREATE INDEX IF NOT EXISTS idx_take_off_alternate_zones_sheet ON take_off_alternate_zones(sheet_id);
+CREATE INDEX IF NOT EXISTS idx_take_off_alternate_instances_inst ON take_off_alternate_instances(instance_id);

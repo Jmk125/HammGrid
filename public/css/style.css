@@ -885,6 +885,11 @@ kbd { background: var(--bg); border: 1px solid var(--border); border-bottom-widt
 #takeoff-tooltip .tt-note { text-transform: none; letter-spacing: normal; font-weight: 400; opacity: 0.8; }
 #takeoff-tooltip .tt-qty { font-size: 17px; font-weight: 700; }
 #takeoff-tooltip .tt-perim { font-size: 13px; color: #d5e0f0; }
+#takeoff-tooltip .tt-alts { margin-top: 3px; padding-left: 2px; }
+#takeoff-tooltip .tt-alt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #d5e0f0; line-height: 1.5; }
+#takeoff-tooltip .tt-alt-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+#takeoff-tooltip .tt-alt-name { flex: 1; min-width: 0; }
+#takeoff-tooltip .tt-alt b { color: #fff; font-weight: 600; }
 
 /* ---------- "From Template" picker (sheet.js) ---------- */
 .takeoff-template-picker-list { max-height: 320px; overflow-y: auto; margin: 10px 0; }
@@ -1161,6 +1166,26 @@ tr.doc-selected { background: var(--accent-light); }
 /* Scale zones - purely a reference overlay, never selectable/draggable on
    the canvas (see sheet.js's openScaleZonesModal comment). */
 #scale-zone-layer, #scale-zone-draft-layer { pointer-events: none; }
+#alt-zone-layer, #alt-zone-draft-layer { pointer-events: none; }
+.alt-tool-btn { font-weight: 700; font-size: 12px; letter-spacing: 0.5px; }
+.alt-window { position: fixed; top: 90px; right: 24px; z-index: 95; width: 420px; min-width: 300px; max-width: 94vw; height: 60vh; min-height: 200px; max-height: 90vh; resize: both; overflow: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3); padding: 8px 12px 10px; }
+.alt-window-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.alt-window-head h2 { margin: 0; font-size: 15px; flex: 1; cursor: move; touch-action: none; user-select: none; }
+.alt-window-hint { font-size: 12px; margin: 4px 0 8px; }
+.alt-options { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.alt-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.alt-row-drawing { background: rgba(249, 115, 22, 0.12); border-radius: 4px; }
+.alt-row-hidden .alt-name, .alt-row-hidden .alt-dot { opacity: 0.4; }
+.alt-hide-one { font-size: 12px; }
+.alt-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.alt-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alt-zones { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 4px 14px; }
+.alt-zone-chip { border: 1.5px dashed; border-radius: 10px; padding: 0 8px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; }
+.alt-zone-chip.selected { border-style: solid; font-weight: 600; background: rgba(0, 0, 0, 0.06); }
+.alt-empty { font-size: 12px; margin: 2px 0; }
+.alt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.alt-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border, #d1d5db); border-radius: 14px; padding: 2px 10px; }
+.alt-matrix th, .alt-matrix td { white-space: nowrap; }
 
 /* Assembly box-draw live preview - same read-only-overlay treatment. */
 #assembly-draft-layer { pointer-events: none; }

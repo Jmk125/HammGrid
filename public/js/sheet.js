@@ -30,6 +30,7 @@ import { computeOmitHoles } from '/js/takeoffOmit.js';
 import { createTakeoffHistory } from '/js/takeoffHistory.js';
 import { createSheetFind } from '/js/sheetFind.js';
 import { createScheduleTool } from '/js/schedule.js';
+import { createAlternates } from '/js/takeoffAlternates.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.mjs';
 
@@ -551,6 +552,7 @@ function setupZoomPan() {
       if (scaleChanged && sheetTakeoffInstances.length > 0) renderTakeoffInstances();
       if (editingInstance) renderTakeoffEditOverlay();
       if (scaleChanged && earthwork) earthwork.resync();
+      if (scaleChanged && alternatesController) alternatesController.renderOverlay();
     },
   });
 
@@ -3309,6 +3311,8 @@ let scaleZones = []; // this sheet's scale zones - {id, label, scale_feet_per_in
 // interaction as take-off box mode) - { zoneId, label, scaleFeetPerInch, firstCorner }.
 // zoneId is null for a brand-new zone, set when redrawing an existing one's box.
 let scaleZoneDraft = null;
+// Take-off alternates (named areas whose take-offs are totalled separately) - see takeoffAlternates.js.
+let alternatesController = null;
 
 // ---------- Take-offs (permission-gated extension of measure) ----------
 let takeoffTool = null; // null | 'linear' | 'perimeter' | 'area'
@@ -6141,7 +6145,7 @@ function renderTakeoffInstances() {
     });
     el.addEventListener('mouseenter', (e) => {
       if (markupsController && markupsController.isToolActive()) return;
-      showTakeoffTooltip(inst, e);
+      scheduleTakeoffTooltip(inst, e);
     });
     el.addEventListener('mousemove', positionTakeoffTooltip);
     el.addEventListener('mouseleave', hideTakeoffTooltip);
@@ -6416,27 +6420,56 @@ function showTakeoffTooltip(inst, e) {
   const itemLike = takeoffItemLikeFromInstance(inst);
   const isArea = inst.item_type === 'area';
   const totals = takeoffItemTotals(inst.item_id);
+  const alt = alternatesController ? alternatesController.tooltipBreakdown(inst, sheetTakeoffInstances) : null;
   const ft = (n) => `${n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ft`;
+  // Base / per-alternate split under a scope's quantity - only when something
+  // in that scope actually sits in an alternate.
+  const altLines = (lines) =>
+    lines
+      ? `<div class="tt-alts">${lines
+          .map(
+            (l) =>
+              `<div class="tt-alt"><span class="tt-alt-dot" style="background:${escapeHtml(l.color)}"></span><span class="tt-alt-name">${escapeHtml(l.label)}</span><b>${escapeHtml(formatTakeoffQuantity(itemLike, l.q))}</b></div>`
+          )
+          .join('')}</div>`
+      : '';
   // One labelled row per scope: This piece / This sheet / Whole project.
   // Area items also show their perimeter under the quantity.
-  const section = (label, note, qty, perim) => `
+  const section = (label, note, qty, perim, lines) => `
     <div class="tt-section">
       <div class="tt-label">${label}${note ? ` <span class="tt-note">${note}</span>` : ''}</div>
       <div class="tt-qty">${escapeHtml(formatTakeoffQuantity(itemLike, qty))}</div>
       ${isArea && Number.isFinite(perim) ? `<div class="tt-perim">Perimeter ${ft(perim)}</div>` : ''}
+      ${altLines(lines)}
     </div>`;
   let html = `<div class="tt-title"><span class="tt-swatch" style="background:${escapeHtml(inst.item_color || '#888')}"></span>${escapeHtml(inst.item_name)}</div>`;
-  html += section('This piece', '', inst.quantity, inst.perimeter);
+  html += section('This piece', '', inst.quantity, inst.perimeter, alt && alt.piece);
   if (totals) {
-    html += section('This sheet', `${totals.pieces} piece${totals.pieces === 1 ? '' : 's'}`, totals.sheet, totals.sheetPerimeter);
-    if (totals.project != null) html += section('Whole project', '', totals.project, totals.projectPerimeter);
+    html += section('This sheet', `${totals.pieces} piece${totals.pieces === 1 ? '' : 's'}`, totals.sheet, totals.sheetPerimeter, alt && alt.sheet);
+    if (totals.project != null) html += section('Whole project', '', totals.project, totals.projectPerimeter, alt && alt.project);
   }
   tooltip.innerHTML = html;
   tooltip.style.display = 'block';
   positionTakeoffTooltip(e);
 }
 
+// The tooltip is big, so it only appears once the pointer has rested on a
+// shape for a moment - sweeping across a busy drawing doesn't flash one per
+// shape. (Mouse-move keeps tracking the pointer while it waits.)
+const TAKEOFF_TOOLTIP_DELAY_MS = 350;
+let takeoffTooltipTimer = null;
+let takeoffTooltipLastEvent = null;
+function scheduleTakeoffTooltip(inst, e) {
+  clearTimeout(takeoffTooltipTimer);
+  takeoffTooltipLastEvent = e;
+  takeoffTooltipTimer = setTimeout(() => {
+    takeoffTooltipTimer = null;
+    showTakeoffTooltip(inst, takeoffTooltipLastEvent);
+  }, TAKEOFF_TOOLTIP_DELAY_MS);
+}
+
 function positionTakeoffTooltip(e) {
+  if (takeoffTooltipTimer) takeoffTooltipLastEvent = e;
   const tooltip = document.getElementById('takeoff-tooltip');
   if (!tooltip || tooltip.style.display === 'none') return;
   tooltip.style.left = `${e.clientX + 14}px`;
@@ -6444,6 +6477,8 @@ function positionTakeoffTooltip(e) {
 }
 
 function hideTakeoffTooltip() {
+  clearTimeout(takeoffTooltipTimer);
+  takeoffTooltipTimer = null;
   const tooltip = document.getElementById('takeoff-tooltip');
   if (tooltip) tooltip.style.display = 'none';
 }
@@ -6498,6 +6533,7 @@ function showTakeoffContextMenu(x, y, instance, withCopy = false) {
   if (instance.item_type !== 'count') actions.push({ action: 'continue', label: 'Continue Item' });
   if (instance.item_type === 'area') actions.push({ action: 'subtract', label: 'Subtract Area' });
   actions.push({ action: 'change', label: 'Change Item' });
+  if (alternatesController) actions.push({ action: 'alternates', label: 'Count in Alternate...' });
   actions.push({ action: 'select-all', label: 'Select all of this item' });
   actions.push({ action: 'goto', label: 'Go to Item in Take-offs' });
   if (withCopy) {
@@ -6548,6 +6584,12 @@ function showTakeoffContextMenu(x, y, instance, withCopy = false) {
       ? sheetTakeoffInstances.filter((i) => selectedIds.has(i.id) && i.item_id === instance.item_id)
       : [instance];
     openChangeTakeoffItemModal(instance, targets.length ? targets : [instance]);
+  });
+  menu.querySelector('[data-action="alternates"]')?.addEventListener('click', () => {
+    hideTakeoffContextMenu();
+    const selectedIds = new Set(editingInstance ? [editingInstance.id, ...extraSelectedInstanceIds] : []);
+    const targets = selectedIds.has(instance.id) ? sheetTakeoffInstances.filter((i) => selectedIds.has(i.id)) : [instance];
+    alternatesController.openInstanceModal(targets.length ? targets : [instance]);
   });
   menu.querySelector('[data-action="goto"]').addEventListener('click', () => {
     hideTakeoffContextMenu();
@@ -7928,7 +7970,7 @@ function setupTakeoffCrosshair() {
   const vLine = document.getElementById('takeoff-crosshair-v');
   const hLine = document.getElementById('takeoff-crosshair-h');
   wrap.addEventListener('mousemove', (e) => {
-    if (!takeoffTool && !measureTool && !(earthwork && earthwork.isArmed())) {
+    if (!takeoffTool && !measureTool && !(earthwork && earthwork.isArmed()) && !(alternatesController && alternatesController.isDrawing())) {
       hideTakeoffCrosshair();
       return;
     }
@@ -10600,6 +10642,8 @@ async function loadTakeoffItems() {
     takeoffItems = await getCachedTakeoffItems(projectId);
   }
   updateTakeoffTotalsReadout();
+  // Totals just changed, so the whole-project alternate split did too.
+  if (alternatesController) alternatesController.refreshSummary();
 }
 
 async function loadTakeoffAssemblies() {
@@ -11176,6 +11220,60 @@ async function setupTakeoffTools() {
 
   setupTakeoffTypeShortcut(grid, defs);
   setupTakeoffInteraction();
+  {
+    alternatesController = createAlternates({
+      api,
+      projectId,
+      canEdit: canManage,
+      getSheetId: () => sheetId,
+      getPoint: getMeasureSvgPoint,
+      getScale: () => (zoomPan ? zoomPan.state.scale : 1),
+      toolArmed: () => !!(takeoffTool || measureTool || scaleZoneDraft),
+      snapToPointsOn: () => snapToPointsEnabled,
+      axisLockOn: () => axisLockPinned,
+      findSnapPoint: findNearbyTakeoffSnapPoint,
+      snapAngle: snapToAngle,
+      // Same switches as the bottom take-off toolbar - keep its chips in step.
+      setAxisLock: (on) => {
+        axisLockPinned = on;
+        const box = document.getElementById('takeoff-axis-lock-checkbox');
+        if (box) box.checked = on;
+        const chip = document.getElementById('takeoff-axis-lock-chip');
+        if (chip) chip.classList.toggle('checked', on);
+      },
+      setSnapPoints: (on) => {
+        snapToPointsEnabled = on;
+        const box = document.getElementById('takeoff-snap-points-checkbox');
+        if (box) box.checked = on;
+        const chip = document.getElementById('takeoff-snap-points-chip');
+        if (chip) chip.classList.toggle('checked', on);
+      },
+      disarmTools: () => {
+        deactivateTakeoff();
+        exitTakeoffEditMode();
+        clearMeasure();
+        stopMeasureTool();
+        if (markupsController) markupsController.forceSelectTool();
+      },
+      showToast,
+      promptModal,
+      confirmModal,
+      openModal,
+      closeModal,
+      escapeHtml,
+    });
+    alternatesController.setup();
+    // Opens the floating Alternates window (add / edit / draw / hide) rather
+    // than putting all of that in the already-busy pane.
+    const altBtn = document.createElement('button');
+    altBtn.type = 'button';
+    altBtn.id = 'takeoff-alt-btn';
+    altBtn.className = 'tool-btn tool-icon-btn alt-tool-btn';
+    altBtn.title = 'Alternates - draw areas whose take-offs are totalled separately';
+    altBtn.textContent = 'ALT';
+    altBtn.addEventListener('click', () => alternatesController.toggleWindow());
+    grid.appendChild(altBtn);
+  }
   setupTakeoffCrosshair();
   setupTakeoffEditInteraction();
   setupTakeoffEditToolbar();
