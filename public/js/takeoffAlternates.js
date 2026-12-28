@@ -169,6 +169,12 @@ export function createAlternates(ctx) {
     return pts.map((p) => `${p.x},${p.y}`).join(' ');
   }
 
+  // Shapes can only be picked/edited while the ALT window is open, so stray
+  // clicks during take-offs never grab one.
+  function windowOpen() {
+    return !!win && win.style.display !== 'none';
+  }
+
   function renderOverlay() {
     const g = layer('alt-zone-layer', true);
     const hg = layer('alt-zone-handle-layer');
@@ -217,7 +223,7 @@ export function createAlternates(ctx) {
       text.setAttribute('stroke', '#fff');
       text.setAttribute('stroke-width', 3 / scale);
       text.setAttribute('paint-order', 'stroke');
-      text.style.pointerEvents = 'all';
+      text.style.pointerEvents = windowOpen() ? 'all' : 'none';
       text.style.cursor = 'pointer';
       text.textContent = alt.name;
       text.addEventListener('mousedown', (e) => {
@@ -307,7 +313,7 @@ export function createAlternates(ctx) {
     el.addEventListener('click', (e) => {
       const down = clickDown;
       clickDown = null;
-      if (draw || zoneDrag || hidden || ctx.toolArmed() || e.target !== el || !down) return;
+      if (draw || zoneDrag || hidden || !windowOpen() || ctx.toolArmed() || e.target !== el || !down) return;
       if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return; // that was a pan
       const pt = ctx.getPoint(e);
       let best = null;
@@ -896,6 +902,11 @@ export function createAlternates(ctx) {
     if (!win) buildWindow();
     else win.style.display = win.style.display === 'none' ? '' : 'none';
     const open = win.style.display !== 'none';
+    if (!open) {
+      cancelDraw();
+      selectedZoneId = null;
+      renderOverlay();
+    }
     const btn = document.getElementById('takeoff-alt-btn');
     if (btn) btn.classList.toggle('active', open);
     if (open) {
