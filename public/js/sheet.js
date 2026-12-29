@@ -484,6 +484,8 @@ function setupZoomPan() {
       if (markupsController && markupsController.isMultiSelecting()) return e.button !== 2;
       if (markupsController && markupsController.isToolActive()) return true;
       if (measureTool) return true;
+      // Earthwork export: the calculations box being positioned is dragged, not panned.
+      if (e.target.closest && e.target.closest('#earthwork-place-layer')) return e.button !== 2;
       // Earthwork tracing: left places points, right-drag pans (same as take-offs).
       if (earthwork && earthwork.isArmed()) return e.button !== 2;
       // Earthwork shapes: dragging a point's handle edits it, anything else on the layer still pans.
@@ -11135,6 +11137,8 @@ async function setupEarthwork() {
     getZoomScale: () => (zoomPan ? zoomPan.state.scale : 1),
     getFeetPerInch: () => scaleFeetPerInch || null,
     hasScaleZones: () => scaleZones.length > 0,
+    getVersionId: () => displayedVersionId,
+    getSheetNumber: () => currentSheet && currentSheet.sheet_number,
     onDisarm: hideTakeoffCrosshair,
     showToast,
     promptModal,

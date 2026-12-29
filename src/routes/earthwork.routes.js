@@ -1,11 +1,17 @@
 const express = require('express');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const db = require('../db');
+const { runPython } = require('../lib/pyRunner');
 const { requireEarthwork } = require('../middleware/auth');
 
 // Experimental cut/fill. Mounted at /api/projects/:projectId/earthwork.
 // Everything is gated by users.can_earthwork (admins always pass).
 const router = express.Router({ mergeParams: true });
 router.use(requireEarthwork);
+
+const EXPORT_SCRIPT = path.join(__dirname, '..', '..', 'pyproc', 'earthwork_export.py');
 
 const KINDS = ['contour', 'spot', 'breakline', 'limit', 'hole', 'pad', 'removal', 'section'];
 const SURFACES = ['existing', 'proposed'];
@@ -57,6 +63,77 @@ function loadJob(req, res) {
   return job;
 }
 
+// ---------- Bringing items over from another job (phasing) ----------
+// Copies are ordinary new shapes: editing them never changes the source job.
+
+// The shape to insert when copying `shape` from one surface to another, or null
+// if it doesn't belong to that surface.
+function copiedShape(shape, fromSurface, toSurface) {
+  if (shape.kind === 'contour' || shape.kind === 'spot') {
+    return shape.surface === fromSurface ? { ...shape, surface: toSurface } : null;
+  }
+  if (shape.kind === 'removal') return fromSurface === 'existing' && toSurface === 'existing' ? shape : null;
+  if (shape.kind === 'section') return fromSurface === 'proposed' && toSurface === 'proposed' ? shape : null;
+  if (shape.kind === 'pad' && fromSurface === 'proposed') {
+    if (toSurface === 'proposed') return shape;
+    // There is no "existing pad": it becomes a closed contour at the pad elevation.
+    const points = JSON.parse(shape.points);
+    return { ...shape, kind: 'contour', surface: 'existing', label: null, points: JSON.stringify([...points, points[0]]) };
+  }
+  return null;
+}
+
+// Checks the `import` part of a request. Returns { error } or the plan to run.
+// body: { sources: [{ job_id, from: surface, to: surface }], outline_job_id }
+function planImport(body, projectId, targetJobId) {
+  if (body === undefined || body === null) return { sources: [], outlineJob: null };
+  const findJob = (id) =>
+    Number.isInteger(id) && id !== targetJobId
+      ? db.prepare('SELECT * FROM earthwork_jobs WHERE id = ? AND project_id = ?').get(id, projectId)
+      : null;
+  const sources = [];
+  for (const src of Array.isArray(body.sources) ? body.sources : []) {
+    const job = findJob(src && src.job_id);
+    if (!job) return { error: 'Choose another job in this project to import from' };
+    if (!SURFACES.includes(src.from) || !SURFACES.includes(src.to)) {
+      return { error: `surface must be one of: ${SURFACES.join(', ')}` };
+    }
+    sources.push({ job, from: src.from, to: src.to });
+  }
+  let outlineJob = null;
+  if (body.outline_job_id !== undefined && body.outline_job_id !== null) {
+    outlineJob = findJob(body.outline_job_id);
+    if (!outlineJob) return { error: 'Choose another job in this project to import from' };
+  }
+  return { sources, outlineJob };
+}
+
+// Returns how many shapes were added. Call inside a transaction.
+function runImport(plan, targetJobId, userId) {
+  const read = db.prepare('SELECT * FROM earthwork_shapes WHERE job_id = ? ORDER BY id');
+  const insert = db.prepare(
+    `INSERT INTO earthwork_shapes (job_id, sheet_id, kind, surface, elevation, thickness, label, points, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  let added = 0;
+  const add = (s) => {
+    insert.run(targetJobId, s.sheet_id, s.kind, s.surface, s.elevation, s.thickness, s.label, s.points, userId);
+    added++;
+  };
+  for (const { job, from, to } of plan.sources) {
+    for (const shape of read.all(job.id)) {
+      const copy = copiedShape(shape, from, to);
+      if (copy) add(copy);
+    }
+  }
+  if (plan.outlineJob) {
+    for (const shape of read.all(plan.outlineJob.id)) {
+      if (shape.kind === 'limit' || shape.kind === 'hole') add(shape);
+    }
+  }
+  return added;
+}
+
 // ---------- Jobs ----------
 router.get('/jobs', (req, res) => {
   const jobs = db
@@ -70,11 +147,35 @@ router.post('/jobs', (req, res) => {
   if (!name) return res.status(400).json({ error: 'name is required' });
   const project = db.prepare('SELECT id FROM projects WHERE id = ?').get(req.params.projectId);
   if (!project) return res.status(404).json({ error: 'Project not found' });
-  const result = db
-    .prepare('INSERT INTO earthwork_jobs (project_id, name, created_by) VALUES (?, ?, ?)')
-    .run(project.id, name, req.session.user.id);
-  const job = db.prepare('SELECT * FROM earthwork_jobs WHERE id = ?').get(result.lastInsertRowid);
-  res.status(201).json({ job });
+  const plan = planImport(req.body.import, project.id, null);
+  if (plan.error) return res.status(400).json({ error: plan.error });
+  const create = db.transaction(() => {
+    const result = db
+      .prepare('INSERT INTO earthwork_jobs (project_id, name, created_by) VALUES (?, ?, ?)')
+      .run(project.id, name, req.session.user.id);
+    const id = result.lastInsertRowid;
+    // A phase started from another job keeps that job's settings.
+    const from = plan.sources.length ? plan.sources[0].job : plan.outlineJob;
+    if (from) {
+      db.prepare(
+        'UPDATE earthwork_jobs SET contour_interval = ?, grid_spacing = ?, shrink_pct = ?, swell_pct = ? WHERE id = ?'
+      ).run(from.contour_interval, from.grid_spacing, from.shrink_pct, from.swell_pct, id);
+    }
+    return { id, imported: runImport(plan, id, req.session.user.id) };
+  });
+  const { id, imported } = create();
+  const job = db.prepare('SELECT * FROM earthwork_jobs WHERE id = ?').get(id);
+  res.status(201).json({ job, imported });
+});
+
+// Same import, into a job that already exists.
+router.post('/jobs/:jobId/import', (req, res) => {
+  const job = loadJob(req, res);
+  if (!job) return;
+  const plan = planImport(req.body, job.project_id, job.id);
+  if (plan.error) return res.status(400).json({ error: plan.error });
+  const imported = db.transaction(() => runImport(plan, job.id, req.session.user.id))();
+  res.json({ imported });
 });
 
 router.patch('/jobs/:jobId', (req, res) => {
@@ -201,6 +302,38 @@ router.delete('/jobs/:jobId/shapes', (req, res) => {
   const del = db.prepare('DELETE FROM earthwork_shapes WHERE id = ? AND job_id = ?');
   const run = db.transaction(() => ids.reduce((n, id) => n + del.run(id, job.id).changes, 0));
   res.json({ ok: true, deleted: run() });
+});
+
+// ---------- Export ----------
+// The viewer sends what to draw (it already has the shapes, the calculation and
+// the look of each); this draws it onto a copy of the sheet's PDF. Nothing is
+// saved.
+router.post('/jobs/:jobId/export', async (req, res) => {
+  const job = loadJob(req, res);
+  if (!job) return;
+  const { version_id, items, grid, grid_size, image, box } = req.body || {};
+  const row = db
+    .prepare(
+      `SELECT sv.pdf_path, s.sheet_number FROM sheet_versions sv JOIN sheets s ON s.id = sv.sheet_id
+       WHERE sv.id = ? AND s.project_id = ?`
+    )
+    .get(version_id, req.params.projectId);
+  if (!row || !row.pdf_path) return res.status(404).json({ error: 'Drawing not found' });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hammgrid-earthwork-'));
+  const cleanup = () => fs.rm(dir, { recursive: true, force: true }, () => {});
+  const jsonPath = path.join(dir, 'data.json');
+  const outPath = path.join(dir, 'earthwork.pdf');
+  try {
+    fs.writeFileSync(jsonPath, JSON.stringify({ items, grid, grid_size, image, box }));
+    await runPython(EXPORT_SCRIPT, [row.pdf_path, jsonPath, outPath]);
+  } catch (err) {
+    console.error(err);
+    cleanup();
+    return res.status(500).json({ error: 'Could not build the PDF' });
+  }
+  const safe = (v) => String(v || '').replace(/[^\w .-]+/g, '_');
+  res.download(outPath, `${safe(row.sheet_number)} - ${safe(job.name)} - earthwork.pdf`, cleanup);
 });
 
 module.exports = router;

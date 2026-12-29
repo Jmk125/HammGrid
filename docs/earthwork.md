@@ -68,6 +68,24 @@ Sections are entered in inches, elevations in feet.
 - Click any contour or spot later to change its elevation or drag its points.
 - Existing and proposed have different colors, and either can be hidden.
 
+## Phases: reusing another job
+
+A new job (or the gear on an existing one) can copy items from other jobs in the
+project, across all sheets. You pick where this job's existing and its proposed
+come from (either surface of another job, so Phase 1 proposed can become Phase 2
+existing), and optionally the limit of work and holes. Copies are independent.
+Going from proposed to existing, a pad becomes a closed contour at its elevation
+and new sections are left out. Only the surface you are working on is listed and
+drawn (a checkbox shows the other one on the drawing).
+
+## Export
+
+"Export drawing..." under the results draws the chosen layers (existing,
+proposed, limit, removal / section areas, colors, +/- grid at any spacing) onto a
+copy of this sheet's PDF, plus an optional calculations box that you drag and
+resize on the drawing first. The same step sets the grid number size. The viewer decides what to draw
+(`buildExport` in earthwork.js); `pyproc/earthwork_export.py` draws it.
+
 ## Calculation
 
 - Each surface is a triangulation of its contour points, spots and breaklines

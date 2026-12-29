@@ -2437,11 +2437,21 @@ tr.takeoff-drop-target > td { background: var(--accent-light); box-shadow: inset
 .earthwork-elev label { display: block; font-size: 12px; margin-bottom: 4px; }
 .earthwork-elev input { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; text-align: center; }
 .earthwork-summary { margin-top: 6px; }
-.earthwork-group-head { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
-.earthwork-group-head .icon-btn { margin-left: auto; font-size: 12px; }
+.earthwork-list-title { margin-top: 12px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.earthwork-group-head { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 6px; padding: 4px 2px; background: none; border: none; border-bottom: 1px solid var(--border); border-radius: 0; color: inherit; text-align: left; cursor: pointer; }
+.earthwork-caret { width: 12px; flex-shrink: 0; }
+.earthwork-count { margin-left: auto; font-size: 12px; color: var(--muted); }
+.earthwork-other { align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12px; }
 .earthwork-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 .earthwork-row { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 16px; }
 .earthwork-row .muted { margin-left: auto; }
+.earthwork-row > span:empty { margin-left: auto; }
+.earthwork-size { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.earthwork-size input { width: 160px; }
+.earthwork-check { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 8px; margin: 6px 0; }
+#earthwork-place-layer { pointer-events: all; touch-action: none; cursor: move; }
+#earthwork-place-layer .earthwork-place-grip { cursor: nwse-resize; }
+.earthwork-place-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 900; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; width: max-content; max-width: 92vw; padding: 10px 14px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.3); font-size: 13px; }
 .earthwork-empty { padding-left: 16px; font-size: 12px; }
 
 .earthwork-hit { cursor: pointer; }
@@ -2455,7 +2465,17 @@ tr.takeoff-drop-target > td { background: var(--accent-light); box-shadow: inset
 
 #earthwork-result-layer, #earthwork-grid-layer { pointer-events: none; }
 .earthwork-tools { display: flex; flex-wrap: wrap; gap: 6px; }
-.earthwork-tools .tool-btn { flex: 1 1 30%; padding: 6px 4px; font-size: 13px; }
+.earthwork-tools .tool-btn { flex: 1 1 30%; padding: 8px 4px; font-size: 13px; }
+/* Add-take-off buttons: gradient in the colour each item draws in. */
+#ew-tool-grid .tool-btn { --ew-a: #f59e0b; --ew-b: #b45309; background: linear-gradient(135deg, var(--ew-a), var(--ew-b)); border: 1px solid var(--ew-b); color: #fff; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,0.35); box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
+#ew-tool-grid[data-surface="proposed"] [data-tool="contour"], #ew-tool-grid[data-surface="proposed"] [data-tool="spot"] { --ew-a: #60a5fa; --ew-b: #1d4ed8; }
+#ew-tool-grid [data-tool="limit"] { --ew-a: #10b981; --ew-b: #047857; }
+#ew-tool-grid [data-tool="hole"] { --ew-a: #f87171; --ew-b: #b91c1c; }
+#ew-tool-grid [data-tool="pad"] { --ew-a: #a78bfa; --ew-b: #6d28d9; }
+#ew-tool-grid [data-tool="removal"] { --ew-a: #d946ef; --ew-b: #86198f; }
+#ew-tool-grid [data-tool="section"] { --ew-a: #2dd4bf; --ew-b: #0f766e; }
+#ew-tool-grid .tool-btn:hover:not(:disabled) { filter: brightness(1.1); border-color: var(--ew-b); }
+#ew-tool-grid .tool-btn.active { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ew-b); filter: brightness(1.15); }
 .earthwork-results { margin-top: 12px; }
 .earthwork-warn {
   margin-top: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px;

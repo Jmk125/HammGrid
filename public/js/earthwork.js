@@ -35,7 +35,32 @@ const TOOLS = [
   { id: 'section', label: 'Section', title: 'Trace an area of new pavement / slab / topsoil - its thickness sits above finished subgrade' },
 ];
 const TOOL_NAMES = Object.fromEntries(TOOLS.map((t) => [t.id, t.label]));
+// Area tools that only make sense on one surface; arming one switches to it.
+const TOOL_SURFACE = { pad: 'proposed', section: 'proposed', removal: 'existing' };
+const SURFACE_NAMES = { existing: 'Existing', proposed: 'Proposed' };
+const COLLAPSE_KEY = 'hammgrid-earthwork-collapsed';
+
+// Which surface a drawn shape belongs to; null = both (limit of work, holes).
+function shapeSurface(shape) {
+  if (shape.kind === 'contour' || shape.kind === 'spot') return shape.surface;
+  return TOOL_SURFACE[shape.kind] || null;
+}
+
+function loadCollapsed() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(COLLAPSE_KEY)) || []);
+  } catch {
+    return new Set();
+  }
+}
 const BAND_EDGES = [0.05, 0.5, 1, 2, 3, 5]; // ft
+const MAX_GRID_POINTS = 6000;
+// Calculations box on an export: row heights in "em" (box width / 24). Keep in
+// step with ROW_EM in pyproc/earthwork_export.py.
+const ROW_EM = { title: 2.2, row: 1.5, sub: 1.8, note: 1.3, legend: 1.5 };
+const BOX_PAD_EM = 0.7;
+// Remembers the grid number size last exported, as a fraction of the sheet's long side.
+const GRID_TEXT_KEY = 'hammgrid-earthwork-grid-text';
 const FILL_COLORS = ['#bfdbfe', '#93c5fd', '#60a5fa', '#3b82f6', '#1d4ed8', '#1e3a8a'];
 const CUT_COLORS = ['#fecaca', '#fca5a5', '#f87171', '#ef4444', '#b91c1c', '#7f1d1d'];
 
@@ -99,8 +124,9 @@ export function createEarthwork(ctx) {
   let jobs = [];
   let job = null;
   let shapes = []; // this job's shapes ON THIS SHEET
-  let hiddenSurfaces = new Set();
-  let surface = 'existing'; // which surface contours/spots go into
+  let surface = 'existing'; // which surface is being worked on: what is listed, drawn and added to
+  let showOther = false; // also draw the other surface on the sheet
+  const collapsed = loadCollapsed(); // list groups folded shut, e.g. 'existing:contour'
   let tool = null; // null | one of TOOLS[].id
   let elevation = null; // current elevation for contour/spot/pad
   const areaDefaults = { removal: { label: 'Topsoil', thickness: 6 }, section: { label: '', thickness: null } };
@@ -200,50 +226,57 @@ export function createEarthwork(ctx) {
       if (ui.gridNote) ui.gridNote.textContent = '';
       return;
     }
-    const { W, H, x0, y0, cell, depth, mask } = result.grid;
-    const stepPt = gridSpacing() / result.ftPerPt;
+    const { total, points } = gridPoints(gridSpacing());
     const rs = getRenderScale();
-    const nx = Math.floor((W * cell) / stepPt) + 1;
-    const ny = Math.floor((H * cell) / stepPt) + 1;
-    if (nx * ny > 6000) {
-      if (ui.gridNote) ui.gridNote.textContent = `Grid of ${nx * ny} points is too dense to draw - use a larger spacing.`;
+    if (!points) {
+      if (ui.gridNote) ui.gridNote.textContent = `Grid of ${total} points is too dense to draw - use a larger spacing.`;
       gridKey = '';
       return;
     }
-    let drawn = 0;
     const frag = document.createDocumentFragment();
-    for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
-        const px = x0 + i * stepPt;
-        const py = y0 + j * stepPt;
-        const ci = Math.min(W - 1, Math.floor((px - x0) / cell));
-        const cj = Math.min(H - 1, Math.floor((py - y0) / cell));
-        const k = cj * W + ci;
-        if (!mask[k]) continue;
-        const d = depth[k];
-        if (Number.isNaN(d)) continue;
-        const x = px * rs;
-        const y = py * rs;
-        const txt = Math.abs(d) < 0.05 ? '0.0' : `${d > 0 ? '+' : '-'}${Math.abs(d).toFixed(1)}`;
-        frag.appendChild(el('circle', { cx: x, cy: y, r: 1.5 / z, fill: '#111' }));
-        const t = el('text', {
-          x: x + 3 / z,
-          y: y - 2 / z,
-          fill: d > 0.049 ? '#1d4ed8' : d < -0.049 ? '#b91c1c' : '#111',
-          stroke: '#fff',
-          'stroke-width': 2.5 / z,
-          'paint-order': 'stroke',
-          'font-size': 10 / z,
-          'font-weight': '700',
-          'font-family': 'system-ui, sans-serif',
-        });
-        t.textContent = txt;
-        frag.appendChild(t);
-        drawn++;
-      }
+    for (const { x: px, y: py, d } of points) {
+      const x = px * rs;
+      const y = py * rs;
+      const txt = Math.abs(d) < 0.05 ? '0.0' : `${d > 0 ? '+' : '-'}${Math.abs(d).toFixed(1)}`;
+      frag.appendChild(el('circle', { cx: x, cy: y, r: 1.5 / z, fill: '#111' }));
+      const t = el('text', {
+        x: x + 3 / z,
+        y: y - 2 / z,
+        fill: d > 0.049 ? '#1d4ed8' : d < -0.049 ? '#b91c1c' : '#111',
+        stroke: '#fff',
+        'stroke-width': 2.5 / z,
+        'paint-order': 'stroke',
+        'font-size': 10 / z,
+        'font-weight': '700',
+        'font-family': 'system-ui, sans-serif',
+      });
+      t.textContent = txt;
+      frag.appendChild(t);
     }
     g.appendChild(frag);
-    if (ui.gridNote) ui.gridNote.textContent = `${drawn} points, depths in feet (+ fill, - cut).`;
+    if (ui.gridNote) ui.gridNote.textContent = `${points.length} points, depths in feet (+ fill, - cut).`;
+  }
+
+  // Depth at every grid intersection inside the limit, in PDF points. `points`
+  // is null when the spacing would make too many to draw.
+  function gridPoints(spacingFt) {
+    const { W, H, x0, y0, cell, depth, mask } = result.grid;
+    const stepPt = spacingFt / result.ftPerPt;
+    const nx = Math.floor((W * cell) / stepPt) + 1;
+    const ny = Math.floor((H * cell) / stepPt) + 1;
+    if (nx * ny > MAX_GRID_POINTS) return { total: nx * ny, points: null };
+    const points = [];
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const x = x0 + i * stepPt;
+        const y = y0 + j * stepPt;
+        const ci = Math.min(W - 1, Math.floor((x - x0) / cell));
+        const cj = Math.min(H - 1, Math.floor((y - y0) / cell));
+        const k = cj * W + ci;
+        if (mask[k] && !Number.isNaN(depth[k])) points.push({ x, y, d: depth[k] });
+      }
+    }
+    return { total: nx * ny, points };
   }
 
   // ---------- Live cut/fill readout under the cursor ----------
@@ -302,6 +335,30 @@ export function createEarthwork(ctx) {
     t.style.top = `${top}px`;
   }
 
+  function inView(shape) {
+    const s = shapeSurface(shape);
+    return s === null || s === surface;
+  }
+
+  function isDrawn(shape) {
+    return showOther || inView(shape);
+  }
+
+  function setSurface(next) {
+    if (surface === next) return;
+    surface = next;
+    if (tool && TOOL_SURFACE[tool] && TOOL_SURFACE[tool] !== surface) disarm();
+    const sel = selectedShape();
+    if (sel && !isDrawn(sel)) selectedId = null;
+    if (paneBody) {
+      paneBody.querySelectorAll('#ew-surface button').forEach((b) => b.classList.toggle('active', b.dataset.surface === surface));
+      ui.toolGrid.dataset.surface = surface;
+    }
+    updateBadge();
+    render();
+    renderPane();
+  }
+
   function colorFor(shape) {
     if (shape.kind === 'contour' || shape.kind === 'spot') return COLORS[shape.surface] || COLORS.existing;
     return COLORS[shape.kind] || COLORS.existing;
@@ -335,9 +392,7 @@ export function createEarthwork(ctx) {
     const stroke = 2 / z;
     if (tool || otherToolActive()) selectedId = null;
 
-    const visible = shapes.filter(
-      (s) => !((s.kind === 'contour' || s.kind === 'spot') && hiddenSurfaces.has(s.surface))
-    );
+    const visible = shapes.filter(isDrawn);
     // Areas underneath, lines and spots on top.
     const ordered = [...visible.filter((s) => CLOSED.has(s.kind)), ...visible.filter((s) => !CLOSED.has(s.kind))];
     for (const shape of ordered) {
@@ -421,6 +476,7 @@ export function createEarthwork(ctx) {
       }
     }
     renderDraft(g, z);
+    renderPlacement();
   }
 
   function label(p, text, color, z, dx) {
@@ -498,6 +554,7 @@ export function createEarthwork(ctx) {
 
   // Anything that changes the drawn shapes makes an earlier calculation out of date.
   function touched() {
+    cancelPlacement();
     if (result) {
       resultStale = true;
       renderResultPane();
@@ -731,7 +788,13 @@ export function createEarthwork(ctx) {
       return;
     }
     if (onArm() === false) return;
+    cancelPlacement();
     selectedId = null;
+    if (TOOL_SURFACE[nextTool]) {
+      tool = null;
+      draft = [];
+      setSurface(TOOL_SURFACE[nextTool]);
+    }
     tool = nextTool;
     draft = [];
     livePt = null;
@@ -957,7 +1020,8 @@ export function createEarthwork(ctx) {
       render();
       return;
     }
-    const id = undoStack[undoStack.length - 1];
+    // Only undo something you can see on the drawing.
+    const id = [...undoStack].reverse().find((i) => shapes.some((s) => s.id === i && isDrawn(s)));
     if (id != null) deleteShapes([id]);
   }
 
@@ -1056,6 +1120,7 @@ export function createEarthwork(ctx) {
 
   // ---------- Calculation ----------
   function clearResult() {
+    cancelPlacement();
     result = null;
     resultStale = false;
     resultImageUrl = null;
@@ -1075,7 +1140,7 @@ export function createEarthwork(ctx) {
 
   // Paints the depth grid into a canvas (red = cut, blue = fill, gray = no
   // existing data) and returns a data URL to use as the overlay image.
-  function buildResultImage(res) {
+  function buildResultImage(res, alpha = 255) {
     const { W, H, depth, mask } = res.grid;
     const canvas = document.createElement('canvas');
     canvas.width = W;
@@ -1092,7 +1157,7 @@ export function createEarthwork(ctx) {
         img.data[o] = 107;
         img.data[o + 1] = 114;
         img.data[o + 2] = 128;
-        img.data[o + 3] = 200;
+        img.data[o + 3] = Math.min(alpha, 200);
         continue;
       }
       const b = bandIndex(Math.abs(d));
@@ -1101,7 +1166,7 @@ export function createEarthwork(ctx) {
       img.data[o] = rgb[0];
       img.data[o + 1] = rgb[1];
       img.data[o + 2] = rgb[2];
-      img.data[o + 3] = 255;
+      img.data[o + 3] = alpha;
     }
     ctx2.putImageData(img, 0, 0);
     const url = canvas.toDataURL('image/png');
@@ -1168,7 +1233,7 @@ export function createEarthwork(ctx) {
         <tr><td>Cut hauled loose (+${fmtNum(job.swell_pct, 1)}% swell)</td><td>${fmtNum(adj.cutLooseCY)} CY</td></tr>
       </table>`);
     }
-    html.push(`<div class="muted earthwork-small">Area counted ${fmtNum(t.areaSF)} SF. Deepest cut ${fmtNum(t.maxCutFt, 1)} ft, highest fill ${fmtNum(t.maxFillFt, 1)} ft. Cells ${fmtNum(result.grid.cellFt, 1)} ft square.</div>`);
+    html.push(`<div class="muted earthwork-small">Area inside limit ${fmtNum(t.areaSF)} SF. Deepest cut ${fmtNum(t.maxCutFt, 1)} ft, highest fill ${fmtNum(t.maxFillFt, 1)} ft. Cells ${fmtNum(result.grid.cellFt, 1)} ft square.</div>`);
     if (result.removals.length) {
       html.push('<div class="earthwork-sub">Removals</div><table class="earthwork-table">');
       for (const r of result.removals) {
@@ -1191,12 +1256,14 @@ export function createEarthwork(ctx) {
       <span class="muted earthwork-small">ft</span>
     </div><div class="muted earthwork-small" id="ew-grid-note"></div>`);
     html.push(legendHtml());
+    html.push('<button type="button" id="ew-export" class="primary" style="width:100%; margin-top:8px;">Export drawing...</button>');
     html.push('<button type="button" id="ew-clear-result" style="width:100%; margin-top:8px;">Clear results</button>');
     ui.result.innerHTML = html.join('');
     ui.result.querySelector('#ew-show').addEventListener('change', (e) => {
       showResult = e.target.checked;
       renderResultLayer();
     });
+    ui.result.querySelector('#ew-export').addEventListener('click', openExport);
     ui.result.querySelector('#ew-clear-result').addEventListener('click', clearResult);
     ui.gridNote = ui.result.querySelector('#ew-grid-note');
     ui.result.querySelector('#ew-grid-show').addEventListener('change', (e) => {
@@ -1236,6 +1303,340 @@ export function createEarthwork(ctx) {
     renderGridLayer();
   }
 
+  // ---------- Export ----------
+  let placing = null; // { options, rows, x, y, w, grid, gridSize, bar } while the export is being laid out
+
+  function openExport() {
+    if (!result || !result.ok) return;
+    if (resultStale) {
+      showToast('The drawing changed since this was calculated - press Calculate again first.', 'error');
+      return;
+    }
+    disarm();
+    select(null);
+    cancelPlacement();
+    const check = (id, text) => `<label class="row earthwork-check"><input type="checkbox" id="ew-x-${id}" checked> ${text}</label>`;
+    ctx.openModal(`
+      <h2>Export earthwork drawing</h2>
+      ${check('existing', 'Existing contours and spots')}
+      ${check('proposed', 'Proposed contours, spots and pads')}
+      ${check('limit', 'Limit of work and holes')}
+      ${check('areas', 'Removal and new-section areas')}
+      ${check('colors', 'Cut / fill colors')}
+      ${check('grid', '+/- grid')}
+      <div class="field" style="margin:6px 0 0 24px;"><label>Grid spacing (ft)</label><input id="ew-x-spacing" inputmode="decimal" value="${esc(gridSpacing())}"></div>
+      ${check('calcs', 'Calculations (you place them on the drawing next)')}
+      <p class="muted earthwork-small">With the grid or calculations on, you set their size and position on the drawing before the PDF is made.</p>
+      <p class="error" id="ew-x-error" style="display:none;"></p>
+      <div class="modal-actions">
+        <button type="button" id="ew-x-cancel">Cancel</button>
+        <button type="button" class="primary" id="ew-x-go">Next: lay out on drawing</button>
+      </div>`);
+    const $ = (id) => document.getElementById(`ew-x-${id}`);
+    const go = $('go');
+    const relabel = () => (go.textContent = $('calcs').checked || $('grid').checked ? 'Next: lay out on drawing' : 'Export PDF');
+    $('calcs').addEventListener('change', relabel);
+    $('grid').addEventListener('change', relabel);
+    $('cancel').addEventListener('click', ctx.closeModal);
+    go.addEventListener('click', () => {
+      const options = {};
+      for (const key of ['existing', 'proposed', 'limit', 'areas', 'colors', 'grid', 'calcs']) options[key] = $(key).checked;
+      const fail = (message) => {
+        $('error').textContent = message;
+        $('error').style.display = 'block';
+      };
+      if (options.grid) {
+        options.spacing = parseElevation($('spacing').value);
+        if (!(options.spacing > 0)) return fail('Grid spacing must be more than zero.');
+        if (!gridPoints(options.spacing).points) return fail('That grid is too dense - use a larger spacing.');
+      }
+      ctx.closeModal();
+      if (options.calcs || options.grid) startPlacement(options);
+      else downloadExport(options, null);
+    });
+  }
+
+  // The lines of the calculations box.
+  function calcRows(options) {
+    const t = result.totals;
+    const adj = adjustedTotals(t, job.shrink_pct, job.swell_pct);
+    const rows = [{ kind: 'title', l: `EARTHWORK - ${job.name}` }];
+    const row = (l, r, bold) => rows.push({ kind: 'row', l, r, bold });
+    row('Cut', `${fmtNum(t.cutCY)} CY`);
+    row('Fill', `${fmtNum(t.fillCY)} CY`);
+    row('Net', `${fmtNum(Math.abs(adj.netBankCY))} CY ${adj.netBankCY >= 0 ? 'cut (export)' : 'fill (import)'}`, true);
+    if (job.shrink_pct || job.swell_pct) {
+      row(`Fill needed (+${fmtNum(job.shrink_pct, 1)}% shrink)`, `${fmtNum(adj.fillBankNeededCY)} CY`);
+      row('Net after shrink', `${fmtNum(Math.abs(adj.netAdjustedCY))} CY ${adj.netAdjustedCY >= 0 ? 'export' : 'import'}`);
+      row(`Cut hauled loose (+${fmtNum(job.swell_pct, 1)}% swell)`, `${fmtNum(adj.cutLooseCY)} CY`);
+    }
+    row('Area inside limit', `${fmtNum(t.areaSF)} SF`);
+    if (t.uncoveredSF > 0) row('NOT counted (no elevations)', `${fmtNum(t.uncoveredSF)} SF`, true);
+    for (const [title, list, fallback] of [['Removals', result.removals, 'Removal'], ['New sections', result.sections, 'Section']]) {
+      if (!list.length) continue;
+      rows.push({ kind: 'sub', l: title });
+      for (const r of list) row(`${r.label || fallback} ${fmtElev(r.thicknessIn)}"`, `${fmtNum(r.areaSF)} SF, ${fmtNum(r.cy)} CY`);
+    }
+    if (options.colors) {
+      const range = `0 to ${BAND_EDGES[BAND_EDGES.length - 1]}+ ft`;
+      rows.push({ kind: 'sub', l: 'Depth colors' });
+      rows.push({ kind: 'legend', l: 'Cut', r: range, colors: CUT_COLORS });
+      rows.push({ kind: 'legend', l: 'Fill', r: range, colors: FILL_COLORS });
+    }
+    if (options.grid) rows.push({ kind: 'note', l: `Grid ${fmtElev(options.spacing)} ft: depth in feet, + fill, - cut` });
+    return rows;
+  }
+
+  function boxHeight() {
+    return ((placing.rows.reduce((sum, r) => sum + ROW_EM[r.kind], 0) + BOX_PAD_EM) * placing.w) / 24;
+  }
+
+  function pageSize() {
+    const vb = getSvg().viewBox.baseVal;
+    return { w: vb.width / getRenderScale(), h: vb.height / getRenderScale() };
+  }
+
+  // Keeps the whole box on the sheet, so none of it is cut off in the PDF.
+  function keepOnPage() {
+    if (!placing.rows) return;
+    const page = pageSize();
+    const aspect = boxHeight() / placing.w;
+    placing.w = Math.min(placing.w, page.w, page.h / aspect);
+    placing.x = Math.max(0, Math.min(placing.x, page.w - placing.w));
+    placing.y = Math.max(0, Math.min(placing.y, page.h - boxHeight()));
+  }
+
+  function startPlacement(options) {
+    const page = pageSize();
+    const long = Math.max(page.w, page.h);
+    placing = { options, rows: options.calcs ? calcRows(options) : null, w: page.w * 0.2, x: page.w * 0.02, y: page.h * 0.02 };
+    keepOnPage();
+
+    let sizeControl = '';
+    if (options.grid) {
+      placing.grid = gridPoints(options.spacing).points;
+      // Start at the last size used, else a readable size that still fits between grid points.
+      const min = Math.max(3, long / 700);
+      const max = long / 50;
+      const saved = Number(localStorage.getItem(GRID_TEXT_KEY)) * long;
+      const fits = Math.min(long / 170, (options.spacing / result.ftPerPt) * 0.28);
+      placing.gridSize = Math.min(max, Math.max(min, saved || fits));
+      sizeControl = `<label class="earthwork-size">Grid number size
+        <input type="range" data-size min="${min}" max="${max}" step="0.5" value="${placing.gridSize}"></label>`;
+    }
+    const what = [options.calcs ? 'Drag the calculations box where you want it (corner resizes).' : '', options.grid ? 'Grid numbers show at the size they will print.' : ''];
+    const bar = document.createElement('div');
+    bar.className = 'earthwork-place-bar';
+    bar.innerHTML = `<span>${what.join(' ').trim()}</span>${sizeControl}
+      <button type="button" class="primary" data-act="export">Export PDF</button>
+      <button type="button" data-act="cancel">Cancel</button>`;
+    bar.addEventListener('input', (e) => {
+      if (!placing || !e.target.matches('[data-size]')) return;
+      placing.gridSize = Number(e.target.value);
+      renderPlacement();
+    });
+    bar.addEventListener('click', (e) => {
+      const act = e.target.dataset.act;
+      if (act === 'cancel') cancelPlacement();
+      if (act === 'export') {
+        const { options: chosen, rows, x, y, w, gridSize } = placing;
+        if (gridSize) localStorage.setItem(GRID_TEXT_KEY, String(gridSize / long));
+        cancelPlacement();
+        downloadExport({ ...chosen, gridSize }, rows ? { x, y, w, rows } : null);
+      }
+    });
+    document.body.appendChild(bar);
+    placing.bar = bar;
+    renderPlacement();
+  }
+
+  // The grid as it will print (same proportions as draw_grid in
+  // pyproc/earthwork_export.py). Stands in for the on-screen grid while laying out.
+  function renderPlacementGrid() {
+    const svg = getSvg();
+    const screenGrid = svg.querySelector('#earthwork-grid-layer');
+    if (screenGrid) screenGrid.style.display = placing && placing.grid ? 'none' : '';
+    let g = svg.querySelector('#earthwork-place-grid');
+    if (!placing || !placing.grid) {
+      if (g) g.remove();
+      return;
+    }
+    if (!g) g = el('g', { id: 'earthwork-place-grid', 'pointer-events': 'none' });
+    svg.appendChild(g);
+    const rs = getRenderScale();
+    const key = `${placing.gridSize}|${rs}`;
+    if (g.dataset.key === key) return;
+    g.dataset.key = key;
+    g.innerHTML = '';
+    const size = placing.gridSize * rs;
+    for (const p of placing.grid) {
+      const x = p.x * rs;
+      const y = p.y * rs;
+      g.appendChild(el('circle', { cx: x, cy: y, r: size * 0.14, fill: '#111' }));
+      const text = el('text', {
+        x: x + size * 0.3,
+        y: y - size * 0.2,
+        fill: Math.abs(p.d) < 0.05 ? '#111' : p.d > 0 ? '#1d4ed8' : '#b91c1c',
+        stroke: '#fff',
+        'stroke-width': size * 0.22,
+        'paint-order': 'stroke',
+        'font-size': size,
+        'font-weight': '700',
+        'font-family': 'Helvetica, Arial, sans-serif',
+      });
+      text.textContent = Math.abs(p.d) < 0.05 ? '0.0' : `${p.d > 0 ? '+' : '-'}${Math.abs(p.d).toFixed(1)}`;
+      g.appendChild(text);
+    }
+  }
+
+  function cancelPlacement() {
+    if (!placing) return;
+    placing.bar.remove();
+    placing = null;
+    renderPlacement();
+  }
+
+  // A preview of the box, drawn over everything while it is being placed.
+  function renderPlacement() {
+    const svg = getSvg();
+    if (!svg) return;
+    renderPlacementGrid();
+    let g = svg.querySelector('#earthwork-place-layer');
+    if (!placing || !placing.rows) {
+      if (g) g.remove();
+      return;
+    }
+    if (!g) {
+      g = el('g', { id: 'earthwork-place-layer' });
+      g.addEventListener('pointerdown', startBoxDrag);
+      for (const type of ['click', 'dblclick', 'mousedown']) g.addEventListener(type, (e) => e.stopPropagation());
+    }
+    svg.appendChild(g);
+    g.innerHTML = '';
+    const rs = getRenderScale();
+    const em = (placing.w / 24) * rs;
+    const x = placing.x * rs;
+    const y = placing.y * rs;
+    const w = placing.w * rs;
+    const h = boxHeight() * rs;
+    const text = (tx, ty, value, size, attrs) => {
+      const t = el('text', { x: tx, y: ty, fill: '#111', 'font-size': size, 'font-family': 'Helvetica, Arial, sans-serif', ...attrs });
+      t.textContent = value;
+      g.appendChild(t);
+    };
+    g.appendChild(el('rect', { x, y, width: w, height: h, fill: '#fff', 'fill-opacity': '0.95', stroke: '#111', 'stroke-width': em * 0.08, class: 'earthwork-place-box' }));
+    let top = y;
+    for (const row of placing.rows) {
+      const rh = ROW_EM[row.kind] * em;
+      const base = top + rh * 0.72;
+      if (row.kind === 'title') {
+        g.appendChild(el('rect', { x, y: top, width: w, height: rh, fill: '#111' }));
+        text(x + em * 0.7, top + rh * 0.68, row.l, em * 1.15, { fill: '#fff', 'font-weight': '700' });
+      } else if (row.kind === 'legend') {
+        text(x + em * 0.7, base, row.l, em * 0.95, { 'font-weight': '700' });
+        row.colors.forEach((c, i) => g.appendChild(el('rect', { x: x + em * (4 + i * 2.1), y: top + rh * 0.15, width: em * 2, height: rh * 0.7, fill: c })));
+        text(x + em * (4.4 + row.colors.length * 2.1), base, row.r, em * 0.8);
+      } else {
+        const size = em * (row.kind === 'note' ? 0.82 : 1);
+        const weight = row.kind === 'sub' || row.bold ? '700' : '400';
+        text(x + em * 0.7, base, row.l, size, { 'font-weight': weight });
+        if (row.r) text(x + w - em * 0.7, base, row.r, size, { 'font-weight': weight, 'text-anchor': 'end' });
+      }
+      top += rh;
+    }
+    const grip = 9 / (getZoomScale() || 1);
+    g.appendChild(el('circle', { cx: x + w, cy: y + h, r: grip, fill: '#facc15', stroke: '#111', 'stroke-width': grip / 5, class: 'earthwork-place-grip' }));
+  }
+
+  function startBoxDrag(e) {
+    if (e.button !== 0 || !placing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const resizing = e.target.classList.contains('earthwork-place-grip');
+    const start = toPdf(getSvgPoint(e));
+    const from = { x: placing.x, y: placing.y, w: placing.w };
+    const move = (ev) => {
+      if (!placing) return;
+      const p = toPdf(getSvgPoint(ev));
+      if (resizing) {
+        placing.w = Math.max(60, from.w + (p.x - start.x));
+      } else {
+        placing.x = from.x + (p.x - start.x);
+        placing.y = from.y + (p.y - start.y);
+      }
+      keepOnPage();
+      renderPlacement();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  }
+
+  // Everything the server needs to draw, in PDF points.
+  function buildExport(options, box) {
+    const wanted = (s) => {
+      if (s.kind === 'contour' || s.kind === 'spot') return options[s.surface];
+      if (s.kind === 'pad') return options.proposed;
+      if (s.kind === 'limit' || s.kind === 'hole') return options.limit;
+      return options.areas;
+    };
+    const chosen = shapes.filter(wanted);
+    // Areas underneath, lines and spots on top.
+    const items = [...chosen.filter((s) => CLOSED.has(s.kind)), ...chosen.filter((s) => !CLOSED.has(s.kind))].map((s) => {
+      const item = { type: CLOSED.has(s.kind) ? 'area' : s.kind === 'spot' ? 'dot' : 'line', points: s.points, color: colorFor(s) };
+      if (item.type === 'area') {
+        item.fill_opacity = s.kind === 'limit' ? 0.03 : options.colors ? 0.04 : 0.12;
+        item.label = s.kind === 'hole' ? 'Hole' : areaLabelText(s);
+        item.label_at = centroid(s.points);
+      } else {
+        item.label = fmtElev(s.elevation);
+        item.label_at = s.points[Math.floor(s.points.length / 2)];
+      }
+      return item;
+    });
+    const data = { version_id: ctx.getVersionId(), items, box };
+    if (options.grid) {
+      data.grid = gridPoints(options.spacing).points;
+      data.grid_size = options.gridSize;
+    }
+    if (options.colors) {
+      const { x0, y0, W, H, cell } = result.grid;
+      data.image = { data: buildResultImage(result, 150), x: x0, y: y0, w: W * cell, h: H * cell };
+    }
+    return data;
+  }
+
+  async function downloadExport(options, box) {
+    showToast('Building the PDF...');
+    try {
+      const res = await fetch(`${base}/jobs/${job.id}/export`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildExport(options, box)),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error === 'Not found' ? 'restart the server (start.bat) first' : body.error || `error ${res.status}`);
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${ctx.getSheetNumber() || 'sheet'} - ${job.name} - earthwork.pdf`.replace(/[\\/:*?"<>|]+/g, '_');
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      showToast(`Export failed: ${err.message}`, 'error');
+    }
+  }
+
   function legendHtml() {
     const label = (i) => (i === BAND_EDGES.length - 1 ? `${BAND_EDGES[i]}+ ft` : `${BAND_EDGES[i] === 0.05 ? '0' : BAND_EDGES[i]}-${BAND_EDGES[i + 1]} ft`);
     const row = (colors, title) =>
@@ -1264,7 +1665,8 @@ export function createEarthwork(ctx) {
           <button type="button" data-surface="existing" class="active" style="flex:1;">Existing</button>
           <button type="button" data-surface="proposed" style="flex:1;">Proposed</button>
         </div>
-        <div class="earthwork-tools" id="ew-tool-grid">
+        <label class="row earthwork-other"><input type="checkbox" id="ew-show-other"> <span id="ew-show-other-text"></span></label>
+        <div class="earthwork-tools" id="ew-tool-grid" data-surface="existing">
           ${TOOLS.map((t) => `<button type="button" class="tool-btn" data-tool="${t.id}" title="${esc(t.title)}">${t.label}</button>`).join('')}
         </div>
         <div class="earthwork-elev" id="ew-elev-wrap" style="display:none;">
@@ -1345,10 +1747,14 @@ export function createEarthwork(ctx) {
     body.querySelector('#ew-surface').addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-surface]');
       if (!btn) return;
-      surface = btn.dataset.surface;
-      body.querySelectorAll('#ew-surface button').forEach((b) => b.classList.toggle('active', b === btn));
-      updateBadge();
+      setSurface(btn.dataset.surface);
+    });
+    body.querySelector('#ew-show-other').addEventListener('change', (e) => {
+      showOther = e.target.checked;
+      const sel = selectedShape();
+      if (sel && !isDrawn(sel)) selectedId = null;
       render();
+      renderPane();
     });
     ui.toolGrid.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-tool]');
@@ -1433,7 +1839,14 @@ export function createEarthwork(ctx) {
     ui.selSurface.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-surface]');
       const s = selectedShape();
-      if (btn && s && btn.dataset.surface !== s.surface) patchShape(s, { surface: btn.dataset.surface });
+      if (btn && s && btn.dataset.surface !== s.surface) {
+        // Follow the line to the surface it was moved to, so it stays selected.
+        patchShape(s, { surface: btn.dataset.surface }).then(() => {
+          const id = s.id;
+          setSurface(s.surface);
+          select(id);
+        });
+      }
     });
     const commitSelArea = () => {
       const s = selectedShape();
@@ -1459,23 +1872,120 @@ export function createEarthwork(ctx) {
     }
   }
 
-  async function newJob() {
-    const name = await ctx.promptModal({ title: 'New earthwork job', placeholder: 'e.g. Site grading - base bid', confirmLabel: 'Create' });
-    if (!name) return;
+  // ---------- Reusing another job's take-off (phasing) ----------
+  // Two pickers (where this job's existing and proposed come from) plus the
+  // limit of work. `others` are the jobs that can be copied from.
+  function importFieldsHtml(others) {
+    const options = [
+      '<option value="">Nothing</option>',
+      ...others.flatMap((j) =>
+        ['existing', 'proposed'].map((s) => `<option value="${j.id}:${s}">${esc(j.name)} - ${SURFACE_NAMES[s]}</option>`)
+      ),
+    ].join('');
+    return `
+      <div class="field"><label>Fill this job's EXISTING from</label><select id="ew-i-existing">${options}</select></div>
+      <div class="field"><label>Fill this job's PROPOSED from</label><select id="ew-i-proposed">${options}</select></div>
+      <div class="field"><label>Copy the limit of work and holes from</label><select id="ew-i-outline">
+        <option value="">Nothing</option>${others.map((j) => `<option value="${j.id}">${esc(j.name)}</option>`).join('')}
+      </select></div>
+      <p class="muted earthwork-small">Items from every sheet are copied. They are new items: changing them leaves the other job alone.</p>`;
+  }
+
+  // The request body for what was picked, or null if nothing was.
+  function readImportFields() {
+    const sources = [];
+    for (const to of ['existing', 'proposed']) {
+      const value = document.getElementById(`ew-i-${to}`).value;
+      if (!value) continue;
+      const [jobId, from] = value.split(':');
+      sources.push({ job_id: Number(jobId), from, to });
+    }
+    const outline = document.getElementById('ew-i-outline').value;
+    if (!sources.length && !outline) return null;
+    return { sources, outline_job_id: outline ? Number(outline) : null };
+  }
+
+  function newJob() {
+    disarm();
+    ctx.openModal(`
+      <h2>New earthwork job</h2>
+      <form id="ew-new-form">
+        <div class="field"><label>Name</label><input id="ew-n-name" placeholder="e.g. Phase 2" autocomplete="off"></div>
+        ${jobs.length ? `<p><strong>Reuse take-off from another job</strong> (optional)</p>${importFieldsHtml(jobs)}` : ''}
+        <p class="error" id="ew-n-error" style="display:none;"></p>
+        <div class="modal-actions">
+          <button type="button" id="ew-n-cancel">Cancel</button>
+          <button type="submit" class="primary" id="ew-n-create">Create</button>
+        </div>
+      </form>`);
+    const nameInput = document.getElementById('ew-n-name');
+    const error = document.getElementById('ew-n-error');
+    const createBtn = document.getElementById('ew-n-create');
+    nameInput.focus();
+    document.getElementById('ew-n-cancel').addEventListener('click', ctx.closeModal);
+    document.getElementById('ew-new-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = nameInput.value.trim();
+      if (!name) {
+        error.textContent = 'Name is required.';
+        error.style.display = 'block';
+        return;
+      }
+      const picked = jobs.length ? readImportFields() : null;
+      createBtn.disabled = true;
+      try {
+        const { job: created, imported } = await api('POST', `${base}/jobs`, { name, import: picked });
+        jobs.push(created);
+        job = created;
+        localStorage.setItem(storageKey, String(job.id));
+        ctx.closeModal();
+        await loadShapes(true);
+        if (picked) showToast(`Job created with ${fmtNum(imported || 0)} copied items.`);
+      } catch (err) {
+        error.textContent = err.message;
+        error.style.display = 'block';
+        createBtn.disabled = false;
+      }
+    });
+  }
+
+  // "Import" in job settings: the same pickers, adding to the current job.
+  async function importIntoJob(button) {
+    const picked = readImportFields();
+    if (!picked) {
+      showToast('Pick what to import first.', 'error');
+      return;
+    }
+    button.disabled = true;
     try {
-      const { job: created } = await api('POST', `${base}/jobs`, { name });
-      jobs.push(created);
-      job = created;
-      localStorage.setItem(storageKey, String(job.id));
-      disarm();
+      const { shapes: current } = await api('GET', `${base}/jobs/${job.id}/shapes`);
+      const has = (surf) => current.some((s) => shapeSurface(s) === surf);
+      const doubled = picked.sources.filter((s) => has(s.to)).map((s) => SURFACE_NAMES[s.to].toLowerCase());
+      if (picked.outline_job_id && current.some((s) => s.kind === 'limit' || s.kind === 'hole')) doubled.push('limit / hole');
+      if (doubled.length) {
+        ctx.closeModal();
+        const ok = await ctx.confirmModal({
+          title: 'Add to what is already there?',
+          message: `This job already has ${doubled.join(' and ')} items. Importing adds to them, so importing the same thing twice makes duplicates.`,
+          confirmLabel: 'Import anyway',
+        });
+        if (!ok) return;
+      }
+      const { imported } = await api('POST', `${base}/jobs/${job.id}/import`, picked);
+      if (!doubled.length) ctx.closeModal();
+      undoStack = [];
       await loadShapes(true);
+      showToast(imported ? `Copied ${fmtNum(imported)} items.` : 'There was nothing to copy from that choice.');
     } catch (err) {
+      button.disabled = false;
       showToast(err.message, 'error');
     }
   }
 
   async function editJob() {
     if (!job) return;
+    disarm();
+    const others = jobs.filter((j) => j.id !== job.id);
     const html = `
       <h2>Earthwork job</h2>
       <div class="field"><label>Name</label><input id="ew-f-name" value="${esc(job.name)}"></div>
@@ -1488,8 +1998,16 @@ export function createEarthwork(ctx) {
         <button type="button" class="danger" id="ew-f-delete" style="margin-right:auto;">Delete job</button>
         <button type="button" id="ew-f-cancel">Cancel</button>
         <button type="button" class="primary" id="ew-f-save">Save</button>
-      </div>`;
+      </div>
+      ${
+        others.length
+          ? `<hr><p><strong>Reuse take-off from another job</strong></p>${importFieldsHtml(others)}
+             <button type="button" id="ew-f-import" style="width:100%;">Import into this job</button>`
+          : ''
+      }`;
     ctx.openModal(html);
+    const importBtn = document.getElementById('ew-f-import');
+    if (importBtn) importBtn.addEventListener('click', () => importIntoJob(importBtn));
     const err = document.getElementById('ew-f-error');
     document.getElementById('ew-f-cancel').addEventListener('click', ctx.closeModal);
     document.getElementById('ew-f-save').addEventListener('click', async () => {
@@ -1540,18 +2058,6 @@ export function createEarthwork(ctx) {
     });
   }
 
-  // Groups for the summary list: one row per (surface, elevation) with a count.
-  function summaryGroups() {
-    const groups = new Map();
-    for (const s of shapes) {
-      if (s.kind !== 'contour' && s.kind !== 'spot') continue;
-      const key = `${s.surface}|${s.kind}|${s.elevation}`;
-      if (!groups.has(key)) groups.set(key, { surface: s.surface, kind: s.kind, elevation: s.elevation, ids: [] });
-      groups.get(key).ids.push(s.id);
-    }
-    return [...groups.values()].sort((a, b) => a.surface.localeCompare(b.surface) || a.kind.localeCompare(b.kind) || a.elevation - b.elevation);
-  }
-
   function renderPane() {
     if (!paneBody) return;
     ui.jobSelect.innerHTML = jobs.length
@@ -1582,45 +2088,66 @@ export function createEarthwork(ctx) {
       ui.selSurface.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.surface === sel.surface));
     }
 
-    const html = [];
-    for (const surf of ['existing', 'proposed']) {
-      const groups = summaryGroups().filter((g) => g.surface === surf);
-      const hidden = hiddenSurfaces.has(surf);
-      html.push(`<div class="earthwork-group-head">
-        <span class="earthwork-dot" style="background:${COLORS[surf]}"></span>
-        <strong>${surf === 'existing' ? 'Existing' : 'Proposed'}</strong>
-        <button type="button" class="icon-btn" data-toggle="${surf}" title="${hidden ? 'Show' : 'Hide'} on drawing">${hidden ? 'Show' : 'Hide'}</button>
-      </div>`);
-      if (groups.length === 0) html.push('<div class="muted earthwork-empty">Nothing on this sheet yet.</div>');
-      for (const g of groups) {
-        html.push(`<div class="earthwork-row">
-          <span>${g.kind === 'spot' ? 'Spot' : 'Contour'} ${fmtElev(g.elevation)}</span>
-          <span class="muted">&times;${g.ids.length}</span>
-          <button type="button" class="icon-btn" data-del="${g.ids.join(',')}" title="Delete these">&#128465;</button>
-        </div>`);
+    const other = surface === 'existing' ? 'proposed' : 'existing';
+    paneBody.querySelector('#ew-show-other-text').textContent = `Also show ${other} on the drawing`;
+    ui.summary.innerHTML = summaryHtml();
+  }
+
+  // One foldable group in the list. `rows` are ready-made row strings.
+  function groupHtml(key, title, color, count, rows, emptyText) {
+    const shut = collapsed.has(key);
+    const head = `<button type="button" class="earthwork-group-head" data-fold="${key}" aria-expanded="${!shut}">
+      <span class="earthwork-caret">${shut ? '&#9656;' : '&#9662;'}</span>
+      <span class="earthwork-dot" style="background:${color}"></span><strong>${title}</strong>
+      <span class="earthwork-count">${count}</span>
+    </button>`;
+    if (shut) return head;
+    return head + (rows.length ? rows.join('') : `<div class="muted earthwork-empty">${emptyText || ''}</div>`);
+  }
+
+  // Everything taken off on this sheet for the surface being worked on.
+  function summaryHtml() {
+    const html = [`<div class="earthwork-list-title">${SURFACE_NAMES[surface]} items on this sheet</div>`];
+
+    // Contours and spots: one row per elevation.
+    for (const [kind, title] of [['contour', 'Contours'], ['spot', 'Spot elevations']]) {
+      const list = shapes.filter((s) => s.kind === kind && s.surface === surface);
+      if (!list.length) continue;
+      const byElev = new Map();
+      for (const s of list) {
+        if (!byElev.has(s.elevation)) byElev.set(s.elevation, []);
+        byElev.get(s.elevation).push(s.id);
       }
+      const rows = [...byElev.keys()]
+        .sort((a, b) => a - b)
+        .map(
+          (elev) => `<div class="earthwork-row">
+            <span>${TOOL_NAMES[kind]} ${fmtElev(elev)}</span>
+            <span class="muted">&times;${byElev.get(elev).length}</span>
+            <button type="button" class="icon-btn" data-del="${byElev.get(elev).join(',')}" title="Delete these">&#128465;</button>
+          </div>`
+        );
+      html.push(groupHtml(`${surface}:${kind}`, title, COLORS[surface], list.length, rows));
     }
-    const areaGroups = [
+
+    // Areas: one row each. Limit and holes belong to both surfaces.
+    for (const [kind, title, emptyText] of [
+      ['pad', 'Pads'],
+      ['removal', 'Removals'],
+      ['section', 'New sections'],
       ['limit', 'Limit of work', 'Not drawn on this sheet.'],
-      ['hole', 'Holes', null],
-      ['pad', 'Pads', null],
-      ['removal', 'Removals', null],
-      ['section', 'New sections', null],
-    ];
-    for (const [kind, title, emptyText] of areaGroups) {
-      const list = shapes.filter((s) => s.kind === kind);
-      if (list.length === 0 && !emptyText) continue;
-      html.push(`<div class="earthwork-group-head">
-        <span class="earthwork-dot" style="background:${COLORS[kind]}"></span><strong>${title}</strong>
-      </div>`);
-      if (list.length === 0) html.push(`<div class="muted earthwork-empty">${emptyText}</div>`);
-      list.forEach((s, i) => {
+      ['hole', 'Holes'],
+    ]) {
+      const list = shapes.filter((s) => s.kind === kind && inView(s));
+      if (!list.length && !emptyText) continue;
+      const rows = list.map((s, i) => {
         const name = kind === 'limit' ? `Outline ${i + 1}` : kind === 'hole' ? `Hole ${i + 1}` : areaLabelText(s);
-        html.push(`<div class="earthwork-row"><button type="button" class="earthwork-link" data-select="${s.id}" title="Select to edit">${esc(name)}</button><span></span>
-          <button type="button" class="icon-btn" data-del="${s.id}" title="Delete">&#128465;</button></div>`);
+        return `<div class="earthwork-row"><button type="button" class="earthwork-link" data-select="${s.id}" title="Select to edit">${esc(name)}</button><span></span>
+          <button type="button" class="icon-btn" data-del="${s.id}" title="Delete">&#128465;</button></div>`;
       });
+      html.push(groupHtml(`${surface}:${kind}`, title, COLORS[kind], list.length, rows, emptyText));
     }
-    ui.summary.innerHTML = html.join('');
+    return html.join('');
   }
 
   async function onSummaryClick(e) {
@@ -1640,12 +2167,12 @@ export function createEarthwork(ctx) {
       select(Number(pick.dataset.select));
       return;
     }
-    const toggle = e.target.closest('[data-toggle]');
-    if (toggle) {
-      const surf = toggle.dataset.toggle;
-      if (hiddenSurfaces.has(surf)) hiddenSurfaces.delete(surf);
-      else hiddenSurfaces.add(surf);
-      render();
+    const fold = e.target.closest('[data-fold]');
+    if (fold) {
+      const key = fold.dataset.fold;
+      if (collapsed.has(key)) collapsed.delete(key);
+      else collapsed.add(key);
+      localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed]));
       renderPane();
     }
   }
