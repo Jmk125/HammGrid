@@ -1027,8 +1027,10 @@ function setupViewAndSearch() {
 
   document.getElementById('takeoff-search').addEventListener('input', (e) => {
     searchTerm = e.target.value.trim().toLowerCase();
+    e.target.classList.toggle('filter-active', !!searchTerm);
     if (currentView === 'by-item') renderByItemTable();
     else if (currentView === 'compare') compareView.render();
+    else if (currentView === 'by-alternate') alternatesView.render();
     else renderBySheetTable();
   });
 

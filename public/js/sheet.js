@@ -11313,6 +11313,7 @@ async function setupTakeoffTools() {
   scheduleTool.init(Number(params.get('scheduleId')) || null);
   document.getElementById('takeoff-search').addEventListener('input', (e) => {
     takeoffSearchTerm = e.target.value.trim().toLowerCase();
+    e.target.classList.toggle('filter-active', !!takeoffSearchTerm);
     renderTakeoffPane();
   });
   document.getElementById('takeoff-hide-all-btn').addEventListener('click', toggleHideAllTakeoffs);
