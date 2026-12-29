@@ -11140,6 +11140,7 @@ async function setupEarthwork() {
     getVersionId: () => displayedVersionId,
     getSheetNumber: () => currentSheet && currentSheet.sheet_number,
     onDisarm: hideTakeoffCrosshair,
+    dragMoved: () => takeoffDragMoved,
     showToast,
     promptModal,
     confirmModal,

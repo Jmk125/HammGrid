@@ -2438,7 +2438,11 @@ tr.takeoff-drop-target > td { background: var(--accent-light); box-shadow: inset
 .earthwork-elev input { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; text-align: center; }
 .earthwork-summary { margin-top: 6px; }
 .earthwork-list-title { margin-top: 12px; font-size: 12px; font-weight: 700; color: var(--muted); }
-.earthwork-group-head { display: flex; align-items: center; gap: 6px; width: 100%; margin-top: 6px; padding: 4px 2px; background: none; border: none; border-bottom: 1px solid var(--border); border-radius: 0; color: inherit; text-align: left; cursor: pointer; }
+.earthwork-group { display: flex; align-items: center; gap: 4px; margin-top: 6px; border-bottom: 1px solid var(--border); }
+.earthwork-eye { flex-shrink: 0; display: inline-flex; padding: 4px 6px; }
+.earthwork-eye svg { width: 16px; height: 16px; }
+.earthwork-eye[aria-pressed="true"] { opacity: 0.5; }
+.earthwork-group-head { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; padding: 4px 2px; background: none; border: none; border-radius: 0; color: inherit; text-align: left; cursor: pointer; }
 .earthwork-caret { width: 12px; flex-shrink: 0; }
 .earthwork-count { margin-left: auto; font-size: 12px; color: var(--muted); }
 .earthwork-other { align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12px; }

@@ -39,6 +39,10 @@ const TOOL_NAMES = Object.fromEntries(TOOLS.map((t) => [t.id, t.label]));
 const TOOL_SURFACE = { pad: 'proposed', section: 'proposed', removal: 'existing' };
 const SURFACE_NAMES = { existing: 'Existing', proposed: 'Proposed' };
 const COLLAPSE_KEY = 'hammgrid-earthwork-collapsed';
+const EYE_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
 
 // Which surface a drawn shape belongs to; null = both (limit of work, holes).
 function shapeSurface(shape) {
@@ -116,6 +120,7 @@ export function createEarthwork(ctx) {
     onArm, // () => false to refuse; otherwise sheet.js has disarmed measure / take-off / markup tools
     otherToolActive, // () => true once the user starts a measure / take-off / markup tool
     onDisarm, // () => void: sheet.js hides the dashed crosshair guides it shares with take-offs
+    dragMoved, // () => boolean: the last mouse press was a pan, not a click
   } = ctx;
 
   const base = `/api/projects/${projectId}/earthwork`;
@@ -126,11 +131,13 @@ export function createEarthwork(ctx) {
   let shapes = []; // this job's shapes ON THIS SHEET
   let surface = 'existing'; // which surface is being worked on: what is listed, drawn and added to
   let showOther = false; // also draw the other surface on the sheet
+  const hiddenGroups = new Set(); // groups hidden from the drawing (until reload), see hideKey()
   const collapsed = loadCollapsed(); // list groups folded shut, e.g. 'existing:contour'
   let tool = null; // null | one of TOOLS[].id
   let elevation = null; // current elevation for contour/spot/pad
   const areaDefaults = { removal: { label: 'Topsoil', thickness: 6 }, section: { label: '', thickness: null } };
   let draft = []; // points (PDF points) of the shape being traced
+  let toolMenu = null; // closes the open right-click menu
   let livePt = null;
   let undoStack = []; // ids of shapes created this session, newest last
   let paneBody = null;
@@ -340,8 +347,23 @@ export function createEarthwork(ctx) {
     return s === null || s === surface;
   }
 
+  // The list group a shape is in. Limit of work and holes are shared by both surfaces.
+  function hideKey(shape) {
+    const s = shapeSurface(shape);
+    return s ? `${s}:${shape.kind}` : shape.kind;
+  }
+
   function isDrawn(shape) {
-    return showOther || inView(shape);
+    return (showOther || inView(shape)) && !hiddenGroups.has(hideKey(shape));
+  }
+
+  // Show/hide one group on the drawing. Only affects what is drawn, not the calculation.
+  function toggleGroupHidden(key) {
+    if (!hiddenGroups.delete(key)) hiddenGroups.add(key);
+    const sel = selectedShape();
+    if (sel && !isDrawn(sel)) selectedId = null;
+    render();
+    renderPane();
   }
 
   function setSurface(next) {
@@ -754,6 +776,7 @@ export function createEarthwork(ctx) {
     try {
       const { shape } = await api('POST', `${base}/jobs/${job.id}/shapes`, { sheet_id: Number(sheetId), ...body });
       shapes.push(shape);
+      hiddenGroups.delete(hideKey(shape)); // don't let a new one vanish into a hidden group
       undoStack.push(shape.id);
       touched();
       render();
@@ -817,6 +840,7 @@ export function createEarthwork(ctx) {
   }
 
   function disarm() {
+    closeToolMenu();
     if (!tool && draft.length === 0) return;
     tool = null;
     draft = [];
@@ -1025,7 +1049,87 @@ export function createEarthwork(ctx) {
     if (id != null) deleteShapes([id]);
   }
 
+  // ---------- Right-click menu while a tool is armed ----------
+  // Same choices and behaviour as the take-off one: Stop saves a trace that
+  // already makes a valid shape; "Cancel trace" (or Escape) throws it away.
+  function showToolMenu(x, y) {
+    closeToolMenu();
+    document.getElementById('takeoff-context-menu')?.remove();
+    const menu = document.createElement('div');
+    menu.id = 'takeoff-context-menu'; // shares the take-off menu's styling
+    menu.innerHTML = `
+      <button type="button" data-action="stop">Stop</button>
+      ${draft.length ? '<button type="button" data-action="undo">Undo last point</button><button type="button" data-action="cancel">Cancel trace</button>' : ''}`;
+    document.body.appendChild(menu);
+    menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+
+    const listeners = new AbortController();
+    toolMenu = () => {
+      toolMenu = null;
+      listeners.abort();
+      menu.remove();
+    };
+    const opts = { capture: true, signal: listeners.signal };
+    // The click that dismisses the menu must not also place a point.
+    window.addEventListener(
+      'click',
+      (e) => {
+        if (menu.contains(e.target)) return;
+        e.stopPropagation();
+        e.preventDefault();
+        closeToolMenu();
+      },
+      opts
+    );
+    window.addEventListener(
+      'mousedown',
+      (e) => {
+        if (e.button !== 0 && !menu.contains(e.target)) closeToolMenu(); // pan, or reopen elsewhere
+      },
+      opts
+    );
+
+    const on = (action, run) =>
+      menu.querySelector(`[data-action="${action}"]`)?.addEventListener('click', () => {
+        closeToolMenu();
+        run();
+      });
+    on('stop', stopTool);
+    on('undo', () => {
+      draft.pop();
+      if (!draft.length) livePt = null;
+      render();
+    });
+    on('cancel', () => {
+      draft = [];
+      livePt = null;
+      render();
+    });
+  }
+
+  function closeToolMenu() {
+    if (toolMenu) toolMenu();
+  }
+
+  function stopTool() {
+    if (tool && tool !== 'spot' && draft.length >= minPoints()) {
+      finishDraft();
+      if (draft.length) return; // could not save (e.g. no thickness) - keep the trace
+    }
+    disarm();
+  }
+
   function onKey(e) {
+    if (toolMenu) {
+      closeToolMenu();
+      if (e.key === 'Escape') {
+        // Escape closes the menu, not the trace.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+    }
     if (!tool) {
       onSelectedKey(e);
       return;
@@ -1115,6 +1219,16 @@ export function createEarthwork(ctx) {
     svg.addEventListener('contextmenu', (e) => {
       if (tool) e.preventDefault();
     });
+    document.getElementById('zoom-wrap').addEventListener(
+      'contextmenu',
+      (e) => {
+        if (!tool || yieldToOtherTool()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!dragMoved()) showToolMenu(e.clientX, e.clientY); // not after a right-drag pan
+      },
+      true
+    );
     window.addEventListener('keydown', onKey, true);
   }
 
@@ -2094,13 +2208,17 @@ export function createEarthwork(ctx) {
   }
 
   // One foldable group in the list. `rows` are ready-made row strings.
-  function groupHtml(key, title, color, count, rows, emptyText) {
+  function groupHtml(key, title, color, count, rows, emptyText, hide) {
     const shut = collapsed.has(key);
-    const head = `<button type="button" class="earthwork-group-head" data-fold="${key}" aria-expanded="${!shut}">
+    const hidden = hiddenGroups.has(hide);
+    const eye = count
+      ? `<button type="button" class="icon-btn earthwork-eye" data-hide="${hide}" aria-pressed="${hidden}" title="${hidden ? 'Show' : 'Hide'} on the drawing">${hidden ? EYE_OFF_ICON : EYE_ICON}</button>`
+      : '';
+    const head = `<div class="earthwork-group"><button type="button" class="earthwork-group-head" data-fold="${key}" aria-expanded="${!shut}">
       <span class="earthwork-caret">${shut ? '&#9656;' : '&#9662;'}</span>
       <span class="earthwork-dot" style="background:${color}"></span><strong>${title}</strong>
       <span class="earthwork-count">${count}</span>
-    </button>`;
+    </button>${eye}</div>`;
     if (shut) return head;
     return head + (rows.length ? rows.join('') : `<div class="muted earthwork-empty">${emptyText || ''}</div>`);
   }
@@ -2127,7 +2245,7 @@ export function createEarthwork(ctx) {
             <button type="button" class="icon-btn" data-del="${byElev.get(elev).join(',')}" title="Delete these">&#128465;</button>
           </div>`
         );
-      html.push(groupHtml(`${surface}:${kind}`, title, COLORS[surface], list.length, rows));
+      html.push(groupHtml(`${surface}:${kind}`, title, COLORS[surface], list.length, rows, '', `${surface}:${kind}`));
     }
 
     // Areas: one row each. Limit and holes belong to both surfaces.
@@ -2145,7 +2263,8 @@ export function createEarthwork(ctx) {
         return `<div class="earthwork-row"><button type="button" class="earthwork-link" data-select="${s.id}" title="Select to edit">${esc(name)}</button><span></span>
           <button type="button" class="icon-btn" data-del="${s.id}" title="Delete">&#128465;</button></div>`;
       });
-      html.push(groupHtml(`${surface}:${kind}`, title, COLORS[kind], list.length, rows, emptyText));
+      const hide = list.length ? hideKey(list[0]) : '';
+      html.push(groupHtml(`${surface}:${kind}`, title, COLORS[kind], list.length, rows, emptyText, hide));
     }
     return html.join('');
   }
@@ -2164,7 +2283,14 @@ export function createEarthwork(ctx) {
     const pick = e.target.closest('[data-select]');
     if (pick) {
       disarm();
+      const shape = shapes.find((s) => s.id === Number(pick.dataset.select));
+      if (shape && hiddenGroups.delete(hideKey(shape))) renderPane();
       select(Number(pick.dataset.select));
+      return;
+    }
+    const eye = e.target.closest('[data-hide]');
+    if (eye) {
+      toggleGroupHidden(eye.dataset.hide);
       return;
     }
     const fold = e.target.closest('[data-fold]');

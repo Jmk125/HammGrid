@@ -58,6 +58,8 @@ Sections are entered in inches, elevations in feet.
   tool stays armed at the same elevation and you keep drawing.
 - When done with an elevation, press **Next** (or N) and type the new value, or just
   press the up/down arrow at any time while a tool is armed to step by the interval.
+- Right-click the drawing while tracing for Stop (saves a line that already has enough
+  points), Undo last point, or Cancel trace.
 - Selecting a drawn line (click it when no tool is armed): change its elevation (box or
   up/down arrow), drag its points, double-click the line to add a point, double-click a
   point to remove it, Delete to remove the whole line.
